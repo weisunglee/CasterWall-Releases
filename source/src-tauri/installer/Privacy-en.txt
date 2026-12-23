@@ -1,0 +1,41 @@
+CasterWall Privacy Notice
+
+This Privacy Notice (the "Notice") describes the information that the CasterWall desktop application (the "Application") accesses, transmits and stores when you use it. Please read this Notice in its entirety before proceeding.
+
+1. Scope and Overview
+The Application operates solely on your device. It does not maintain servers of its own and does not operate a centralized database of chat content. The Application transmits information only to the third-party services identified in this Notice and stores the information described below on your device.
+
+2. Twitch Account Information
+The Application loads stream players from Twitch. Subject to your authorization, the Application accesses your Twitch account information, followed channels, chat rooms and emote data for the sole purpose of displaying them to you. Any message you elect to send is published by Twitch. Your sign-in token is protected by the credential store of your operating system.
+
+3. Chat Commands and Permissions
+3.1 When you sign in, or when you grant permissions that were not previously granted, the Application submits a single request to Twitch covering the permissions required by all supported features, including whispers, chat moderation and broadcaster actions. You may review or decline that request on the Twitch authorization page.
+3.2 Following authorization, the Application may retrieve moderation eligibility, account information, block lists and channel status and, solely at your direction, change your name color, block users, send public actions or manage channels. Channel roles remain determined exclusively by Twitch.
+3.3 The whisper inbox receives whispers while the Application is running and signed in, and records whispers submitted from the Application. It stores up to 50 conversations per account and 500 messages per conversation in plaintext on this device, separate from public chat history and diagnostic records. Records remain after sign-out. In Settings, Delete all whispers and Clear local data remove the stored whispers for every account on this device. Public actions, announcements and similar items may nevertheless appear in chat history. A room-wide clear received while recording also removes the corresponding local records.
+3.4 Certain functions are available only on the Twitch website. You must perform those functions yourself on Twitch, and the account signed in to your browser may differ from the account used in the Application.
+
+4. Chat history
+4.1 By default, chat content is retained in memory only. The Application writes messages, timestamps, channels, author names, name colors, chat badges, subscription months and identifiers to your device, in unencrypted form, for offline review only after you give separate consent. In Settings → Chat history, turn on the Chat history switch and select “Agree and enable” to start recording.
+4.2 Public chat history is shared among guest users and all signed-in accounts that use the same data folder. Any such user may enable, review, resize, clear or disable the chat history.
+4.3 Chat history is not subject to a fixed retention period. Account databases created by earlier versions are not imported; you are responsible for reviewing and relocating any such files before enabling chat history. A newly created history is limited to 512 MB by default and, once that limit is exceeded, the oldest messages are removed first. To stop recording, turn off the Chat history switch and select “Confirm”. Saved messages remain searchable and the capacity limit is retained after restart. To delete saved messages for all channels, select “Clear history” and then “Confirm”. This works with recording on or off and leaves the switch and capacity limit unchanged. Signing out, switching accounts, revoking authorization or reducing permissions does not remove the shared history or its settings.
+4.4 An author of chat messages may submit a request to the contact address below to have the author's messages deleted or to object to their further storage. The Application no longer provides deletion or exclusion on a per-author basis. Accordingly, any such request must be fulfilled by the operator of the relevant device by clearing all history for deletion requests, stopping recording for objections to further storage, or both as requested.
+4.5 An exclusion list created by earlier versions is retained in the form of salted hashes of user identifiers. It is used solely to prevent messages from being written to local chat history and does not affect the display of chat. The list applies across all accounts until you clear the local data.
+
+5. Third-Party Emotes
+The Application uses public channel identifiers to retrieve the public emote lists of BetterTTV, 7TV and FrankerFaceZ and loads images from those services. The text of chat messages is not transmitted to those services.
+
+6. Update Checks
+The Application connects to GitHub to obtain version information at startup, every 30 minutes thereafter and whenever you check for updates manually. An update is downloaded only upon your confirmation and is installed, followed by a restart, only after its signature has been verified. The Application also checks the GitHub plugin catalog at startup and when you open Settings → Plugins. It downloads plugins from GitHub only when you choose to install or update one. These requests do not send your Twitch account, chat content or watch list.
+
+7. Local Data and Removal
+7.1 The stream wall and your preferences are stored on your device. Chat tabs, detached windows and the names and image URLs of recently used emotes are stored separately for each account under a hash of the account identifier. The current storage location is shown under Data folder in the Application.
+7.2 Before removing the Application, you may sign out of Twitch, quit the Application and manually delete the files created by the Application in accordance with the instructions provided in Settings. On macOS, local data must be removed separately after the Application has been moved to the Trash. On Windows, the interactive uninstaller offers the option of removing application data stored in the default location. Data stored in a custom location must be removed using the path shown in the Application.
+7.3 Under Settings → Plugins, Plugin log shows live messages. Plugins supply their own text, so review it before sharing. The Application saves local timestamps, plugin identifiers, versions and fixed event codes in plaintext under logs in the active data folder. It excludes arbitrary plugin text and raw errors. Anyone with access to that folder can read the files. The Application keeps up to seven days and 20 MB in total and does not upload the logs. Choose Clear logs to remove live and saved plugin logs for all plugins in the active folder. Check any previous folders separately.
+
+8. Fonts
+Opening either font page and scrolling through previews can contact Google Fonts and emfont before you select a font. Using an online font can also request additional files. These providers receive your IP address, requested font families and character-range file identifiers, which may indicate the writing systems displayed. CasterWall never sends chat text, search terms or the list of installed fonts to these providers. It caches up to 50 MB of font files locally. Clear local data removes this cache.
+
+9. Contact
+If you have any questions regarding privacy or locally stored data, please contact support@hannya.studio.
+
+By choosing to agree, you acknowledge that you have read and understood this Notice. If you do not agree, you may decline and the Application will not continue.

@@ -1,0 +1,25 @@
+{
+  "name": "casterwall",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "hls.js": "^1.7.5",
+    "pulsoicon-vue": "^6.2.1",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vue-tsc": "3.4.1"
+  },
+  "license": "GPL-3.0-only"
+}

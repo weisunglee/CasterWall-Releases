@@ -1,0 +1,200 @@
+export const layouts = [1, 2, 3, 4, 6, 8, 9, 12, 16, 25, 36, 49, 64]
+export const columns = [1, 2, 2, 2, 3, 4, 3, 4, 4, 5, 6, 7, 8]
+const reserved = new Set('directory downloads inventory jobs login search settings signup subscriptions turbo videos'.split(' '))
+
+export function parseChannel(value: string) {
+  try {
+    const url = new URL(value.trim())
+    const login = /^\/([a-z0-9_]{1,25})\/?$/i.exec(url.pathname)?.[1].toLowerCase()
+    if (['https://www.twitch.tv', 'https://twitch.tv'].includes(url.origin) &&
+      !url.username && !url.password && login && !reserved.has(login)) return login
+  } catch {}
+  return ''
+}
+
+export interface TileAudio { volume: number; muted: boolean; previous: number }
+export interface SavedWall {
+  locks?: number[]
+  toolbarCollapsed?: boolean
+  sidebarCollapsed?: boolean
+  chatHidden?: boolean
+  masterVolume?: number
+  channelAudio?: Record<string, TileAudio>
+  groups?: Group[]
+  seconds?: number
+  manual?: string[]
+  layout: number
+  urls: string[]
+  audio: TileAudio[]
+  masterMuted: boolean
+}
+
+function restoreAudio(slot?: TileAudio): TileAudio {
+  const volume = slot && Number.isFinite(slot.volume) && slot.volume >= 0 && slot.volume <= 1 ? slot.volume : 1
+  const previous = slot && Number.isFinite(slot.previous) && slot.previous > 0 && slot.previous <= 1 ? slot.previous : 1
+  return { volume, muted: slot?.muted === true || volume === 0, previous: volume || previous }
+}
+
+function restoreSlots(value?: Partial<SavedWall> | null) {
+  const layout = layouts.includes(Number(value?.layout)) ? Number(value?.layout) : 4
+  const slots = Array.from({length: 64}, (_, i) => {
+    const url = Array.isArray(value?.urls) && value.urls[i]
+    return typeof url === 'string' ? parseChannel(url) : ''
+  })
+  const audio = slots.map((_, i) => restoreAudio(value?.audio?.[i]))
+  const manual = slots.map((login,i) => login ? quality(value?.manual?.[i]) : '')
+  return { layout, slots, audio, manual, masterMuted: value?.masterMuted === true }
+}
+
+export interface Group {
+  name: string
+  layout: number
+  urls: string[]
+  audio: TileAudio[]
+  manual: string[]
+  masterMuted: boolean
+}
+
+export function quality(value: unknown) {
+  return typeof value === 'string' && new TextEncoder().encode(value).length <= 128 ? value : ''
+}
+
+export function channelUrl(login: string) {
+  return login ? 'https://www.twitch.tv/' + login : ''
+}
+
+export function compactOrder(slots: string[], layout: number, locks = new Set<number>()) {
+  const occupied: number[] = []
+  const empty: number[] = []
+  for (let i = 0; i < layout; i++) {
+    if (locks.has(i + 1)) continue
+    if (slots[i]) occupied.push(i)
+    else empty.push(i)
+  }
+  const movable = [...occupied, ...empty]
+  let next = 0
+  const order = Array.from({length:layout}, (_,i) => locks.has(i + 1) ? i : movable[next++])
+  if (order.every((source, target) => source === target)) return
+  const destination = slots.map((_, i) => i)
+  order.forEach((source, target) => { destination[source] = target })
+  return {
+    destination,
+    reorder<T>(values: T[]) {
+      return [...order.map(i => values[i]), ...values.slice(layout)]
+    }
+  }
+}
+
+export function playerKeys(slots: string[]) {
+  const counts = new Map<string, number>()
+  return slots.map(login => {
+    const count = counts.get(login) ?? 0
+    counts.set(login, count + 1)
+    return login + ':' + count
+  })
+}
+
+const channelLimit = 8192
+
+export function rememberChannels(memory: Map<string, TileAudio>, slots: string[], audio: TileAudio[]) {
+  const additions = new Map<string, TileAudio>()
+  slots.forEach((login,i) => {
+    if (!login || memory.has(login)) return
+    const current = additions.get(login)
+    const next = audio[i]
+    if (!current || (next.muted !== current.muted ? next.muted : next.volume < current.volume)) {
+      additions.set(login, {...next})
+    }
+  })
+  for (const [login, state] of additions) {
+    if (memory.size >= channelLimit) {
+      for (const key of memory.keys()) {
+        if (!slots.includes(key)) {
+          memory.delete(key)
+          break
+        }
+      }
+    }
+    memory.set(login, state)
+  }
+}
+
+export function restore(value?: Partial<SavedWall> | null) {
+  const groups: Group[] = []
+  if (Array.isArray(value?.groups)) {
+    for (const group of value.groups.slice(0,64)) {
+      if (typeof group?.name !== 'string' || !group.name.trim() || !layouts.includes(group.layout)) continue
+      const {layout, slots, audio, manual, masterMuted} = restoreSlots(group)
+      groups.push({name:group.name.trim().slice(0,60),layout,masterMuted,urls:slots.slice(0,layout).map(channelUrl),
+        audio:audio.slice(0,layout),manual:manual.slice(0,layout)})
+    }
+  }
+  const seconds = value?.seconds ?? 30
+  const volume = value?.masterVolume ?? 100
+  const channelAudio = new Map<string, TileAudio>()
+  for (const [login,state] of Object.entries(value?.channelAudio ?? {})) {
+    if (channelAudio.size >= channelLimit) break
+    if (login && parseChannel(channelUrl(login)) === login) channelAudio.set(login, restoreAudio(state))
+  }
+  const wall = restoreSlots(value)
+  const locks = new Set(Array.isArray(value?.locks) ? value.locks.filter(slot => Number.isInteger(slot) && wall.slots[slot - 1]) : [])
+  return {...wall, locks, groups, channelAudio,
+    masterVolume:Number.isInteger(volume) && volume >= 1 && volume <= 100 ? volume : 100,
+    toolbarCollapsed:value?.toolbarCollapsed === true,
+    sidebarCollapsed:value?.sidebarCollapsed === true,
+    chatHidden:value?.chatHidden === true,
+    seconds:Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600 ? seconds : 30}
+}
+
+export function planGroup(slots: string[], layout: number, start: number, live: string[]) {
+  const pending = new Set(live.filter(login => login && parseChannel(channelUrl(login)) === login))
+  const restored: number[] = []
+  let minimum = layout
+  for (const [index, login] of slots.entries()) {
+    if (pending.delete(login) && index >= layout) {
+      restored.push(index)
+      minimum = index + 1
+    }
+  }
+  const additions: {index: number; login: string}[] = []
+  for (const size of layouts) {
+    if (size < minimum) continue
+    const free = []
+    for (let offset = 0; offset < size; offset++) {
+      const index = (start + offset) % size
+      if (!slots[index]) free.push(index)
+    }
+    if (free.length >= pending.size) {
+      for (const login of pending) additions.push({index: free[additions.length], login})
+      return {size, additions, restored, missing: 0}
+    }
+    if (size === 64) return {size:layout, additions, restored:[], missing:pending.size - free.length}
+  }
+  throw new RangeError('Invalid wall size')
+}
+
+export function adjacentSlot(rects: Map<number, DOMRect>, slots: string[], current: number, direction: string) {
+  const origin = rects.get(current)
+  if (!origin) return
+  const horizontal = direction === 'ArrowLeft' || direction === 'ArrowRight'
+  const forward = direction === 'ArrowRight' || direction === 'ArrowDown'
+  const start = horizontal ? 'left' : 'top'
+  const end = horizontal ? 'right' : 'bottom'
+  const crossStart = horizontal ? 'top' : 'left'
+  const crossEnd = horizontal ? 'bottom' : 'right'
+  let best: {slot:number; aligned:boolean; distance:number} | undefined
+  for (const [slot, rect] of rects) {
+    if (slot === current || !slots[slot - 1]) continue
+    if (forward ? rect[start] < origin[end] : rect[end] > origin[start]) continue
+    const aligned = rect[crossStart] < origin[crossEnd] && rect[crossEnd] > origin[crossStart]
+    const distance = Math.round(Math.hypot(
+      rect.left + rect.width / 2 - origin.left - origin.width / 2,
+      rect.top + rect.height / 2 - origin.top - origin.height / 2
+    ))
+    if (!best || (aligned && !best.aligned) || (aligned === best.aligned &&
+        (distance < best.distance || (distance === best.distance && slot < best.slot)))) {
+      best = {slot, aligned, distance}
+    }
+  }
+  return best?.slot
+}

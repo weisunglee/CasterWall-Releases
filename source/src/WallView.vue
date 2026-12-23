@@ -1,0 +1,1323 @@
+<script setup lang="ts">
+import WallName from './WallName.vue'
+import { ArrowLeftRight } from 'pulsoicon-vue/icons/arrow-left-right'
+import { currentWallNumber, wallName } from './wallNames'
+import ChatChannelAvatar from './ChatChannelAvatar.vue'
+import WindowPin from './WindowPin.vue'
+import { t } from './i18n'
+import type { DragItem, GroupTarget } from './channelGroups'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, useTemplateRef, watch, type Ref } from 'vue'
+import { editingChat, useChannelDrag } from './useChannelDrag'
+import { useChannelLinks } from './useChannelLinks'
+import { audioSelection, audioSlot, focusedAudioMuted, moveAudioFocus, setAudioFocus, type AudioFocusSource } from './focusAudio'
+import StreamTile from './StreamTile.vue'
+import { zoomed } from './playback'
+import { onceStatus } from './notifications'
+import { preferences } from './chatPreferences'
+import ChatTabs from './ChatTabs.vue'
+import GuestChat from './GuestChat.vue'
+import LiveChat from './LiveChat.vue'
+import type ProfileCards from './ProfileCards.vue'
+import PanelLeft from './PanelLeft.vue'
+import RaidInvitations from './RaidInvitations.vue'
+import PatrolDrawer from './PatrolDrawer.vue'
+import { usePatrol } from './usePatrol'
+import { useChatTabs, type OpenRooms } from './useChatTabs'
+import { useRaids, type Raid, type RaidLimit, type RaidWithdrawal } from './useRaids'
+import { RefreshCw } from 'pulsoicon-vue/icons/refresh-cw'
+import { SkipBack } from 'pulsoicon-vue/icons/skip-back'
+import { SkipForward } from 'pulsoicon-vue/icons/skip-forward'
+import { Play } from 'pulsoicon-vue/icons/play'
+import { Pause } from 'pulsoicon-vue/icons/pause'
+import { Square } from 'pulsoicon-vue/icons/square'
+import { masterMuted, masterVolume, playerPreferences } from './player'
+import { useWallCommands } from './wallCommands'
+import MasterVolume from './MasterVolume.vue'
+import { CircleStop } from 'pulsoicon-vue/icons/circle-stop'
+import { X } from 'pulsoicon-vue/icons/x'
+import { MessageSquareShare } from 'pulsoicon-vue/icons/message-square-share'
+
+import {adjacentSlot, channelUrl, columns, layouts, planGroup, quality, parseChannel, restore, type Group, type SavedWall, type TileAudio} from './wall'
+import { isPlayerPlaying, publishPlaying, wallPlayback } from './playing'
+
+function layoutName(n: number) {
+  if (n === 1) return t('1 slot, even grid')
+  return [3, 6, 8].includes(n) ? t('{a} slots, main and side', { a: n }) : t('{a} slots, even grid', { a: n })
+}
+const storageKey = 'casterwall.wall.v1'
+const desktop = !!window.ipc
+type WallStream = { title: string; viewer_count: number | null }
+declare global { interface Window {
+  ipc?: { postMessage: (body: string) => void }
+  casterGuestChatters?: (nonce:string) => void
+  casterGuestMounted?: () => void
+  casterPinView?: (login: string) => void
+  casterChat?: (action: 'dock' | 'popout' | 'retire', login: string) => void
+  casterTabs?: (state: {tabs: string[]; selected: string}, selected: string, detached: string[], open: {tabs: string[]; selected: string; detached: string[]}) => void
+  casterConfirmGrow?: (ticket: string) => void
+  casterSaveWall?: (state: SavedWall | null, visible: string[], patrol: boolean, playback: ReturnType<typeof wallPlayback>, channel_audio?: Record<string, {audio: TileAudio; replace: boolean}>, audio_revision?: number, change_source?: ChangeSource) => void
+  casterWallTitles?: Record<string, WallStream>
+  casterWallNames?: Record<string, { display_name: string; profile_image_url: string }>
+  __cwWallRevision?: number
+  casterInitialWall?: SavedWall | null
+  casterRaid?: (id: string, answer: 'follow' | 'skip') => void
+} }
+export interface WallNotices {
+  notify: (text: string, options?: { status?: string }) => void
+  remove: (status: string) => void
+  clearPersonal?: () => void
+}
+export interface WallNames {
+  title: (login: string) => string
+  avatar: (login: string) => string | undefined
+  known: (login: string) => { is_live?: boolean; viewer_count?: number | null } | undefined
+}
+export interface WallSidebar {
+  expanded: Ref<boolean>
+  drawerOpen: Readonly<Ref<boolean>>
+  showSidebar: Readonly<Ref<boolean>>
+  remember: (login: string) => void
+  liveLogins: (id: string) => string[] | undefined
+  drop: (group: GroupTarget, item: DragItem) => void
+}
+export interface WallHost {
+  notices: WallNotices
+  names: WallNames
+  sidebar?: WallSidebar
+}
+const { host } = defineProps<{ host: WallHost }>()
+const bare = !useSlots().sidebar
+const emit = defineEmits<{ profile: Parameters<InstanceType<typeof ProfileCards>['open']> }>()
+const { notify, remove } = host.notices
+const { title: channelTitle, avatar: channelAvatar } = host.names
+const sidebar = host.sidebar
+const expanded = sidebar?.expanded ?? ref(false)
+const drawerOpen = sidebar?.drawerOpen
+const showSidebar = sidebar?.showSidebar
+const initial = (() => {
+  try { return restore(desktop ? window.casterInitialWall : JSON.parse(localStorage.getItem(storageKey) || 'null')) }
+  catch { return restore() }
+})()
+const drawer = ref<InstanceType<typeof PatrolDrawer>>()
+const patrolOpen = ref<HTMLButtonElement>()
+const patrolPause = ref<HTMLButtonElement>()
+function focusPatrol() {
+  nextTick(() => (patrolOpen.value ?? patrolPause.value)?.focus({preventScroll:true}))
+}
+function snapshotAudio(memory: Map<string, TileAudio>) {
+  return new Map([...memory].map(([login, audio]) => [login, {...audio}]))
+}
+let savedAudio = snapshotAudio(initial.channelAudio)
+let lastAudio = savedAudio
+let audioRevision = 0
+type WallWrite = {ticket:number} | {token:string; index:number; login:string; layout:number; submitted:string}
+type HostChange = {raid:Raid; owner:string|null} | {slot:number; login:string}
+let pendingWrite: (WallWrite & {guard:AbortController; timer:number; hostChanges:HostChange[]}) | undefined
+const pendingAudio = new Map<string, number>()
+const wallNumber = Number(new URLSearchParams(location.search).get('wall')) || 1
+function sameAudio(previous: TileAudio | undefined, audio: TileAudio) {
+  return previous?.volume === audio.volume && previous.muted === audio.muted && previous.previous === audio.previous
+}
+const patrol = usePatrol(initial)
+const {layout,slots,locks,savedSlots,manual,positions,groups,seconds,changedAt,index,current,running,
+  paused,remaining,groupMuted,tiles} = patrol
+let restoredAt = changedAt[0]
+const focus = ref<{id:number; login:string}>()
+const focusedId = computed(() => {
+  const target = focus.value
+  if (!target || running.value) return
+  const slot = positions.value[target.id]
+  if (slot <= layout.value && slots.value[slot - 1] === target.login) return target.id
+})
+watch([focusedId, running], ([id, active]) => {
+  if (!active && id === undefined) focus.value = undefined
+})
+const pendingAddedAudio = ref<{target: NonNullable<typeof focus.value>; selection: string; source: AudioFocusSource}>()
+function focusSlot(slot: number) {
+  const login = slots.value[slot - 1]
+  if (running.value || !login || slot > layout.value) return
+  const id = positions.value.indexOf(slot)
+  if (id === focusedId.value) return
+  pendingAddedAudio.value = undefined
+  zoomed.value = undefined
+  focus.value = {id, login}
+}
+function chooseAudioSlot(slot: number, source: AudioFocusSource = 'user') {
+  if (running.value || slot < 1 || slot > layout.value || !slots.value[slot - 1]) return
+  pendingAddedAudio.value = undefined
+  focusSlot(slot)
+  setAudioFocus(slot, source)
+}
+watch(audioSlot, slot => {
+  if (slot && focusedId.value === undefined) focusSlot(slot)
+}, {immediate:true})
+function focusForZoom(slot: number) {
+  if (playerPreferences.value.audio_follows_selection && focusedId.value !== positions.value.indexOf(slot)) chooseAudioSlot(slot, 'command')
+  else focusSlot(slot)
+}
+function focusAddedSlot(slot: number, source: AudioFocusSource = 'user') {
+  focusSlot(slot)
+  if (playerPreferences.value.audio_follows_selection && focus.value && focusedId.value === positions.value.indexOf(slot)) {
+    pendingAddedAudio.value = {target:focus.value, selection:audioSelection.value, source}
+  }
+}
+watch(audioSelection, selection => {
+  if (pendingAddedAudio.value?.selection !== selection) pendingAddedAudio.value = undefined
+}, {flush:'sync'})
+watch(() => {
+  const pending = pendingAddedAudio.value
+  if (!pending) return
+  const {target} = pending
+  const eligible = playerPreferences.value.audio_follows_selection && focusedId.value === target.id &&
+    focus.value === target && !focusedAudioMuted.value
+  return {eligible, source:pending.source, slot:positions.value[target.id], playing:eligible && isPlayerPlaying(target.id, target.login)}
+}, state => {
+  if (!state || (state.eligible && !state.playing)) return
+  pendingAddedAudio.value = undefined
+  if (state.playing) setAudioFocus(state.slot, state.source)
+}, {flush:'post'})
+function slotAudioMute(slot: number) {
+  if (!playerPreferences.value.audio_follows_selection || running.value) return
+  return audioSlot.value !== slot || focusedAudioMuted.value ||
+    (pendingAddedAudio.value !== undefined && positions.value[pendingAddedAudio.value.target.id] === slot)
+}
+function toggleSlotAudio(slot: number) {
+  const muted = slotAudioMute(slot)
+  if (muted === undefined) return
+  if (muted) chooseAudioSlot(slot)
+  else setAudioFocus(null)
+}
+function setSlot(index: number, login: string, moved = false) {
+  if (refuseEdit()) return
+  if (running.value || locks.value.has(index + 1)) return
+  if (!moved && login) sidebar?.remember(login)
+  patrol.beforeRaid.delete(index)
+  if (slots.value[index] !== login) manual.value[index] = ''
+  changedAt[index] = Date.now()
+  slots.value[index] = savedSlots.value[index] = login
+  if (!moved && !login && audioSlot.value === index + 1) moveAudioFocus(index + 1, 0)
+}
+
+const effectiveMute = computed(() => masterMuted.value || groupMuted.value)
+function toggleWallMute() {
+  masterMuted.value = !effectiveMute.value
+  groupMuted.value = false
+}
+const ready = ref(!desktop || window.casterInitialWall !== undefined)
+const visibleLogins = computed(() => [...new Set(slots.value.slice(0,layout.value).filter(Boolean))].sort())
+const streams = ref(new Map<string, WallStream>())
+function receiveTitles() {
+  if (guest.value) return
+  streams.value = new Map(Object.entries(window.casterWallTitles ?? {}).filter(([login]) => visibleLogins.value.includes(login)))
+}
+watch(visibleLogins, logins => {
+  for (const login of streams.value.keys()) if (!logins.includes(login)) streams.value.delete(login)
+})
+function viewers(login: string) {
+  if (!guest.value) return streams.value.get(login)?.viewer_count
+  const row = host.names.known(login)
+  return row?.is_live ? row.viewer_count : undefined
+}
+const guest = ref(false)
+let account:string|null = null
+function session(active:boolean,owner:string|null) {
+  if (active !== guest.value || account !== owner) resetNotifications()
+  if (active !== guest.value || (account && account !== owner)) clearChat()
+  if (active || (account && account !== owner)) streams.value.clear()
+  guest.value = active
+  account = owner
+  void nextTick(recoverRaids)
+}
+const chat = useChatTabs(guest, {
+  live: request => window.casterLiveChat?.(request),
+  window: (action, login) => window.casterChat?.(action, login),
+  detachable: () => !!window.casterChat,
+  leaving: () => { window.dispatchEvent(new Event('cw-chat-transfer')) },
+  report: (state, selected, detached, open) => window.casterTabs?.(state, selected, detached, open),
+  restore: () => {
+    if (!window.casterAccount) return false
+    window.casterAccount('restorewindows')
+    return true
+  },
+}, kind => kind === 'unavailable' ? t('Open detached chats from the installed CasterWall app.')
+  : kind === 'opening' ? t('Opening detached chat…') : t('The detached chat did not respond. Try again.'))
+const { tabs, chatLogin, popoutTimers, popoutError } = chat
+const chatHidden = ref(initial.chatHidden)
+const chatToggleLabel = computed(() => chatHidden.value ? t('Show chat') : t('Hide chat'))
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
+function closeChat() {
+  cancelFollows()
+  const login = chatLogin.value
+  chat.close(login)
+  if (!chatLogin.value) nextTick(() => document.querySelector<HTMLButtonElement>(`[data-slot="${slots.value.indexOf(login) + 1}"] .chat-trigger`)?.focus())
+}
+function receiveElsewhere(event: Event) {
+  chat.held((event as CustomEvent<string[]>).detail)
+}
+const zoomChat = ref(false)
+function showPins() {
+  const docked = chatHidden.value || (zoomed.value && !zoomChat.value) ? '' : chatLogin.value
+  window.casterPinView?.(document.hidden ? '' : docked)
+}
+watch([chatLogin, chatHidden, zoomed, zoomChat], showPins)
+watch([zoomed, chatHidden, () => !!chatLogin.value], () => {
+  if (!zoomed.value || chatHidden.value || !chatLogin.value) zoomChat.value = false
+}, {flush:'sync'})
+function focusChatStream(login: string) {
+  cancelFollows()
+  if (!preferences.value.auto_open_chat || running.value) return
+  if (focusedId.value !== undefined && focus.value?.login === login) {
+    chooseAudioSlot(positions.value[focusedId.value])
+    return
+  }
+  const index = slots.value.indexOf(login)
+  if (index >= 0 && index < layout.value) chooseAudioSlot(index + 1)
+}
+function openStreamChats(logins: string[], mode: 'added' | 'droppedGroup' | 'clicked' | 'background' = 'added') {
+  if (!preferences.value.auto_open_chat) return
+  const keepSelection = mode === 'background' || (mode !== 'clicked' && editingChat())
+  const {selected, full} = chat.open(logins, keepSelection, mode === 'droppedGroup')
+  if ((selected || keepSelection) && mode !== 'background') {
+    chatHidden.value = false
+    if (mode === 'clicked' && zoomed.value) zoomChat.value = true
+  }
+  if (full) notify(t('You can open up to 64 chats at once.'))
+  return selected
+}
+function followAddedStreams(additions: {index:number; login:string}[], mode: 'added' | 'droppedGroup' = 'added') {
+  cancelFollows()
+  if (!preferences.value.auto_open_chat || !additions.length) return
+  const selected = openStreamChats(additions.map(entry => entry.login), mode)
+  const target = mode === 'droppedGroup' ? additions.at(-1) : additions.find(entry => entry.login === selected)
+  if (target) focusAddedSlot(target.index + 1)
+}
+function openChat(slot: number) {
+  cancelFollows()
+  const login = slots.value[slot - 1]
+  if (!login) return
+  if (!chat.dock(login)) return notify(t('You can open up to 64 chats at once.'))
+  chatHidden.value = false
+  chat.show(login)
+  nextTick(() => closeButton.value?.focus())
+}
+function restoreChat() {
+  chat.request()
+}
+function resetChat() {
+  resetNotifications()
+  patrol.stop()
+  clearChat()
+}
+function clearChat() {
+  cancelFollows()
+  clearRaids()
+  chat.clear()
+}
+function receiveChat(event: Event) {
+  chat.restore((event as CustomEvent<OpenRooms>).detail)
+  void nextTick(recoverRaids)
+}
+watch([tabs,chatLogin,chat.detachedRooms],chat.report,{deep:true})
+function chatResult(event: Event) {
+  chat.result((event as CustomEvent).detail)
+}
+function externalChat() {
+  cancelFollows()
+  chat.popOut()
+}
+const allLocked = computed(() => slots.value.slice(0,layout.value).every((_,i) => locks.value.has(i + 1)))
+const activeCount = computed(() => slots.value.slice(0,layout.value).filter(Boolean).length)
+function closeStream(index: number) {
+  if (refuseEdit()) return
+  const login = slots.value[index]
+  if (!login || running.value || locks.value.has(index + 1)) return
+  setSlot(index, '')
+  if (preferences.value.auto_open_chat && !slots.value.includes(login)) chat.close(login)
+}
+function clearLayout() {
+  cancel()
+  for (let i = 0; i < layout.value; i++) closeStream(i)
+}
+expanded.value = !initial.sidebarCollapsed
+const compact = ref(initial.toolbarCollapsed)
+const raids = useRaids({slots, locks, layout, manual, running, changedAt, beforeRaid: patrol.beforeRaid, place: patrol.followRaid}, {
+  mode: () => playerPreferences.value.raid,
+  restored: chat.restored,
+  chat: chat.follow,
+  answer: (id, answer) => window.casterRaid?.(id, answer),
+  notify, remove, clearPersonal: () => host.notices.clearPersonal?.(),
+  text: raidText,
+  lockedText: raid => t('{a} raided {b}. The channel is locked, so it was not followed.', { a: channelTitle(raid.from), b: raid.name || channelTitle(raid.to) }),
+  limit: kind => kind === 'capacity' ? t('Twitch limits prevent raid tracking for some channels.')
+    : t('Raid tracking is temporarily limited. Retrying automatically.'),
+  valid: login => parseChannel('https://www.twitch.tv/'+login) === login,
+  once: onceStatus,
+})
+const { invitations } = raids
+function dismiss(...args: Parameters<typeof raids.dismiss>) {
+  if (!refuseEdit()) raids.dismiss(...args)
+}
+const clearRaids = raids.clear
+const resetNotifications = raids.reset
+function raidText(raid:Raid) {
+  return t('{a} raided {b}', { a: channelTitle(raid.from), b: raid.name || channelTitle(raid.to) })
+}
+function receiveRaid(event:Event) {
+  const raid = (event as CustomEvent<Raid | RaidLimit | RaidWithdrawal>).detail
+  if ('withdraw' in raid || 'limit' in raid || raid.asked) return raids.receive(raid)
+  afterWrite({raid, owner:account})
+}
+const raidRecovery = 'cw-raid-recovery-' + wallNumber
+function reloadWrite() {
+  const follows = pendingWrite?.hostChanges.flatMap(change => {
+    if (!('raid' in change) || change.owner !== account) return []
+    const {raid} = change
+    const index = slots.value.findIndex((login, i) => i < layout.value && login === raid.from &&
+      !locks.value.has(i + 1) && changedAt[i] <= Date.parse(raid.timestamp))
+    return index < 0 ? [] : [{raid, index}]
+  })
+  if (follows?.length) {
+    try { sessionStorage.setItem(raidRecovery, JSON.stringify({owner:account, follows})) } catch {}
+  }
+  window.location.reload()
+}
+function recoverRaids() {
+  if (!ready.value || !chat.restored() || guest.value) return
+  try {
+    const raw = sessionStorage.getItem(raidRecovery)
+    if (!raw) return
+    const {owner, follows} = JSON.parse(raw) as {owner:string|null; follows:{raid:Raid; index:number}[]}
+    if (owner && !account) return
+    sessionStorage.removeItem(raidRecovery)
+    if (owner !== account) return
+    for (const {raid, index} of follows) {
+      const at = Date.parse(raid.timestamp)
+      if (slots.value[index] !== raid.from || changedAt[index] !== restoredAt ||
+          !Number.isFinite(at) || Math.abs(Date.now() - at) > 60000) continue
+      changedAt[index] = at
+      afterWrite({raid, owner})
+    }
+  } catch {}
+}
+const wallElement = useTemplateRef<HTMLElement>('wallElement')
+function tileRects() {
+  const rects = new Map<number, DOMRect>()
+  wallElement.value?.querySelectorAll<HTMLElement>('.tile[data-slot]').forEach(tile => {
+    rects.set(Number(tile.dataset.slot), tile.getBoundingClientRect())
+  })
+  return rects
+}
+let beforeZoom: Map<number, DOMRect> | undefined
+watch(zoomed, tile => {
+  beforeZoom = tile ? tileRects() : undefined
+  window.casterAccount?.(tile ? 'wallzoomin' : 'wallzoomout')
+}, {flush:'sync'})
+function reportFullscreen() {
+  window.casterAccount?.(document.fullscreenElement ? 'wallfullscreenon' : 'wallfullscreenoff')
+}
+function selectStream(slot: number, userSelection = false) {
+  cancelFollows()
+  if (running.value || !Number.isInteger(slot) || slot < 1 || slot > layout.value) return
+  const login = slots.value[slot - 1]
+  if (!login) return
+  const waitingForPlayback = pendingAddedAudio.value && focusedId.value === positions.value.indexOf(slot)
+  if (userSelection || (playerPreferences.value.audio_follows_selection && !waitingForPlayback)) chooseAudioSlot(slot, userSelection ? 'user' : 'command')
+  else focusSlot(slot)
+  openStreamChats([login], 'clicked')
+}
+let navigatingFromBlank = false
+function navigationBlocked() {
+  return running.value || grabbing.value || drawerOpen?.value || document.fullscreenElement ||
+    document.querySelector('dialog[open], .tile-menu, [role=menu]')
+}
+function resumeNavigation(event: MouseEvent) {
+  const target = event.target
+  if (event.defaultPrevented || event.button !== 0 || !(target instanceof HTMLElement)) return
+  if (!target.matches('.workspace, .view, .wall-toolbar, .wall-toolbar > nav, .wall-toolbar > p, .wall-row, .wall, #channels, #channel-content, .channel-list, .brand, .account-panel') ||
+      navigationBlocked()) return
+  navigatingFromBlank = true
+  wallElement.value?.focus({preventScroll:true})
+}
+function navigateWall(event: KeyboardEvent) {
+  const id = focusedId.value
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return
+  const target = event.target
+  if (!(target instanceof HTMLElement) || target.isContentEditable ||
+      (target !== wallElement.value && !target.matches('.tile h2, .tile video')) || navigationBlocked()) return
+  if (id === undefined && (target !== wallElement.value || !navigatingFromBlank)) return
+  const slot = id === undefined ? slots.value.slice(0,layout.value).findIndex(Boolean) + 1
+    : adjacentSlot(beforeZoom ?? tileRects(), slots.value, positions.value[id], event.key)
+  if (!slot) return
+  event.preventDefault()
+  markChange('shortcut')
+  selectStream(slot, true)
+  if (target.matches('h2')) wallElement.value?.querySelector<HTMLElement>(`[data-slot="${slot}"] h2`)?.focus({preventScroll:true})
+}
+const wallSize = ref({ width: 0, height: 0 })
+watch(wallElement, (element, _, cleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    const {width, height} = entry.contentRect
+    wallSize.value = {width, height}
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+})
+const smallerLayout = computed(() => {
+  const wall = wallElement.value
+  if (!wall) return undefined
+  const gap = parseFloat(getComputedStyle(wall).columnGap) || 0
+  const {width, height} = wallSize.value
+  return layouts.slice().reverse().find(count => {
+    if (count >= layout.value || [3, 6, 8].includes(count)) return false
+    const cols = columns[layouts.indexOf(count)]
+    const rows = Math.ceil(count / cols)
+    const chrome = 30
+    return (width - (cols - 1) * gap) / cols >= 402
+      && (height - (rows - 1) * gap) / rows >= 302 + chrome
+  })
+})
+const pausedPlayers = new Map<number, string>()
+function suspendPlayer(id: number, login: string, paused: boolean) {
+  if (paused && !running.value && positions.value[id] > layout.value) pausedPlayers.set(id, login)
+  else pausedPlayers.delete(id)
+}
+function notifyHiddenLock(size: number) {
+  if (!running.value && [...locks.value].some(slot => slot > size && slot <= layout.value)) {
+    notify(t('A locked channel is hidden by the smaller layout.'))
+  }
+}
+function resizeWall(size: number) {
+  if (refuseEdit()) return
+  notifyHiddenLock(size)
+  const from = audioSlot.value
+  const id = from && positions.value.indexOf(from)
+  if (patrol.resize(size)) saveWall()
+  if (from && id !== undefined && id >= 0) {
+    const to = positions.value[id]
+    if (to !== from || to > size) moveAudioFocus(from, to <= size ? to : 0)
+  }
+}
+function reduceLayout() {
+  if (smallerLayout.value) resizeWall(smallerLayout.value)
+}
+function exitCompact(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]') && !document.fullscreenElement) {
+    markChange('shortcut')
+    compact.value = false
+  }
+}
+function hydrate() {
+  if (ready.value) return reportSlots()
+  if (window.casterInitialWall === undefined) return
+  const saved = restore(window.casterInitialWall)
+  lastAudio = savedAudio = snapshotAudio(saved.channelAudio)
+  patrol.hydrate(saved)
+  restoredAt = changedAt[0]
+  void nextTick(recoverRaids)
+  expanded.value = !saved.sidebarCollapsed
+  compact.value = saved.toolbarCollapsed
+  chatHidden.value = saved.chatHidden
+  lastSaved = encodeWall(savedWall())
+  lastVisible = saved.slots.slice(0,saved.layout).join(',')
+  ready.value = true
+  reportSlots()
+}
+function reportSlots() {
+  if (!desktop || leasedPlacement.value || pendingWrite) return
+  window.casterSaveWall?.(null, slots.value.slice(0,layout.value), running.value, wallPlayback(tiles.value))
+}
+function playerMenu(event: Event) {
+  const {x, y, login} = (event as CustomEvent).detail
+  const frame = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)
+  if (frame instanceof HTMLIFrameElement && new URL(frame.src).searchParams.get('channel') === login) {
+    frame.closest('.tile')?.dispatchEvent(new MouseEvent('contextmenu', {cancelable: true, clientX: x / devicePixelRatio, clientY: y / devicePixelRatio}))
+  }
+}
+const pendingChats: {slot:number; login:string; background:boolean; zoom?:HTMLElement}[] = []
+let clickedFrame: HTMLIFrameElement | undefined
+let followChangedAt = 0
+let followTimer: ReturnType<typeof setTimeout> | undefined
+function cancelFollows() {
+  clearTimeout(followTimer)
+  pendingChats.length = 0
+  clickedFrame = undefined
+}
+watch(() => preferences.value.auto_open_chat, () => {
+  followChangedAt = performance.timeOrigin + performance.now()
+  cancelFollows()
+}, {flush:'sync'})
+watch([zoomed, running, guest, layout, chatHidden, () => playerPreferences.value.native], cancelFollows, {flush:'sync'})
+onBeforeUnmount(cancelFollows)
+async function followClicks(heading?: string) {
+  clearTimeout(followTimer)
+  const frameActive = !clickedFrame || document.activeElement === clickedFrame
+  if (clickedFrame && frameActive) wallElement.value?.focus({preventScroll:true})
+  clickedFrame = undefined
+  for (const {slot, login, background, zoom} of pendingChats.splice(0)) {
+    if (zoomed.value !== zoom || slot > layout.value || slots.value[slot - 1] !== login) continue
+    if (zoom) {
+      if (!frameActive || !zoom.isConnected || !preferences.value.auto_open_chat) continue
+      if (zoomChat.value && chatLogin.value === login) {
+        chatHidden.value = true
+        continue
+      }
+    }
+    openStreamChats([login], background ? 'background' : 'clicked')
+    await nextTick()
+  }
+  if (heading) openStreamChats([heading], 'clicked')
+}
+function videoClick(slot: number, count: number, tile: HTMLElement, frame?: HTMLIFrameElement) {
+  const background = !!frame && document.activeElement !== frame
+  if (zoomed.value && zoomed.value !== tile) return
+  if (count % 2 === 0) {
+    if (background || running.value || document.fullscreenElement) return
+    cancelFollows()
+    selectTile(slot)
+    zoomed.value = zoomed.value ? undefined : tile
+    return
+  }
+  if (!background) {
+    clickedFrame = frame
+    selectTile(slot, !frame)
+  }
+  if (zoomed.value) {
+    if (background) return
+    pendingChats.length = 0
+  }
+  if (preferences.value.auto_open_chat) pendingChats.push({slot, login:slots.value[slot - 1], background, zoom:zoomed.value})
+  if (!clickedFrame && !pendingChats.length) return
+  clearTimeout(followTimer)
+  followTimer = setTimeout(followClicks, 500)
+}
+function frameAction(event: MessageEvent) {
+  if (event.origin !== 'https://player.twitch.tv' || !event.isTrusted) return
+  if (event.data?.type === 'cw-player-escape') {
+    if (clickedFrame && clickedFrame.contentWindow === event.source && document.activeElement === clickedFrame &&
+        zoomed.value?.contains(clickedFrame) && !document.fullscreenElement && !document.querySelector('dialog[open]')) {
+      zoomed.value = undefined
+      wallElement.value?.focus({preventScroll:true})
+    }
+    return
+  }
+  const follow = event.data?.type === 'cw-player-select'
+  const dragging = event.data?.type === 'cw-player-drag'
+  if (!follow && !dragging && event.data?.type !== 'cw-player-context') return
+  const { x, y } = event.data
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  const frames = document.querySelectorAll<HTMLIFrameElement>('.tile iframe')
+  for (const frame of Array.from(frames)) {
+    if (frame.contentWindow !== event.source) continue
+    const rect = frame.getBoundingClientRect()
+    if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return
+    const clientX = rect.left + x
+    const clientY = rect.top + y
+    if (document.elementFromPoint(clientX, clientY) !== frame) return
+    if (dragging) {
+      if (new URL(frame.src).searchParams.get('channel') === event.data.login) previewLink(frame)
+      return
+    }
+    if (follow) {
+      if (frame.closest('.editing')) return
+      const active = document.activeElement
+      if (active !== wallElement.value && !active?.matches('.tile iframe, .tile h2')) return
+      const tile = frame.closest<HTMLElement>('[data-slot]')
+      const {count, clickedAt} = event.data
+      if (!tile || !Number.isSafeInteger(count) || count < 1) return
+      if (count % 2 && (!Number.isFinite(clickedAt) || clickedAt < followChangedAt)) return
+      const slot = Number(tile.dataset.slot)
+      const login = slots.value[slot - 1]
+      if (login && event.data.login === login && new URL(frame.src).searchParams.get('channel') === login) {
+        videoClick(slot, count, tile, frame)
+      }
+    } else frame.closest('.tile')?.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true, clientX, clientY }))
+    return
+  }
+}
+function renameError() {
+  void notify(t('Could not rename the stream wall.'))
+}
+function saveError() {
+  lastSaved = ''
+  lastAudio = savedAudio
+  pendingAudio.clear()
+  void notify(t('Could not save the stream wall.'))
+}
+function proposedPlacement(index:number, login:string, size:number) {
+  const state = savedWall()
+  state.layout = size
+  state.urls[index] = channelUrl(login)
+  if (state.manual) state.manual[index] = ''
+  const visible = slots.value.slice(0,size)
+  visible[index] = login
+  return {state, visible}
+}
+function receiveMoveResult(event: Event) {
+  const {token, undo} = (event as CustomEvent<{token:string; undo:boolean}>).detail
+  if (!pendingWrite || !('token' in pendingWrite) || pendingWrite.token !== token) return
+  const {index, login, layout:size, submitted} = pendingWrite
+  finishWrite(() => {
+    if (undo) return
+    markChange('other_window')
+    layout.value = size
+    placeStream(index, login)
+    lastSaved = submitted
+    lastVisible = slots.value.slice(0,size).join(',')
+    reportSlots()
+    if (playerPreferences.value.audio_follows_selection) focusAddedSlot(index + 1)
+  })
+}
+function receiveMovePlace(event: Event) {
+  const { token, slot, login } = (event as CustomEvent<{token:string;slot:number;login:string}>).detail
+  const reject = () => window.casterMoveSlot?.({phase:'reject', token})
+  if (refuseEdit() || grow || !ready.value || running.value || slot > layout.value || locks.value.has(slot) || !window.casterSaveWall) return reject()
+  const existing = slots.value.slice(0,layout.value).indexOf(login)
+  if (existing >= 0) {
+    if (locks.value.has(existing + 1)) return reject()
+    if (playerPreferences.value.audio_follows_selection) focusAddedSlot(existing + 1)
+    return window.casterMoveSlot?.({phase:'finish',token,slot:existing + 1})
+  }
+  const target = slot ? {index:slot - 1, layout:layout.value} : choosePosition(login, true)
+  if (!target) return reject()
+  saveWall()
+  const {index, layout:size} = target
+  const {state, visible} = proposedPlacement(index, login, size)
+  beginWrite({token, login, ...target, submitted:encodeWall(state)})
+  try {
+    window.casterSaveWall(state, visible, false, wallPlayback(tiles.value), undefined, undefined,
+      {move:{token,position:index + 1}})
+  } catch {
+    finishWrite()
+    reject()
+    saveError()
+  }
+}
+function receiveMoveClear(event: Event) {
+  const { slot, login } = (event as CustomEvent<{slot:number;login:string}>).detail
+  afterWrite({slot, login})
+}
+function addDockedChannel(login: string) {
+  if (!running.value && !visibleLogins.value.includes(login)) choose(login)
+}
+function receiveChatAdd(event: Event) {
+  const login = (event as CustomEvent<unknown>).detail
+  if (typeof login !== 'string') return
+  if (pendingWrite) return notify(t('The wall is busy. Try adding the channel again.'))
+  addDockedChannel(login)
+  saveWall()
+}
+function dropChannelAudio(event: Event) {
+  const {revision, logins} = (event as CustomEvent<{revision: number; logins: string[]}>).detail
+  for (const login of logins) {
+    const pending = pendingAudio.get(login)
+    if (pending !== undefined && pending <= revision) pendingAudio.delete(login)
+  }
+}
+function receiveChannelAudio(event: Event) {
+  const {audio, source, revision} = (event as CustomEvent<{audio: SavedWall['channelAudio']; source: number; revision: number}>).detail
+  const own = source === wallNumber
+  if (own) {
+    for (const [login, pending] of pendingAudio) {
+      if (pending <= revision) pendingAudio.delete(login)
+    }
+    if (revision !== audioRevision) return
+  }
+  const memory = restore({channelAudio:audio}).channelAudio
+  savedAudio = snapshotAudio(memory)
+  const baseline = new Map(savedAudio)
+  const local = patrol.channelAudio.value
+  for (const [login, state] of local) {
+    const previous = lastAudio.get(login)
+    if (!pendingAudio.has(login) && sameAudio(previous, state)) continue
+    memory.set(login, state)
+    if (previous) baseline.set(login, previous)
+    else baseline.delete(login)
+  }
+  lastAudio = baseline
+  if (running.value) {
+    local.clear()
+    for (const [login, state] of memory) local.set(login, state)
+  } else patrol.channelAudio.value = memory
+}
+onMounted(() => {
+  document.addEventListener('fullscreenchange', reportFullscreen)
+  window.addEventListener('cw-channel-audio', receiveChannelAudio)
+  window.addEventListener('cw-channel-audio-dropped', dropChannelAudio)
+  window.addEventListener('cw-chat-wall-add', receiveChatAdd)
+  window.addEventListener('cw-slot-move-place', receiveMovePlace)
+  window.addEventListener('cw-slot-move-result', receiveMoveResult)
+  window.addEventListener('cw-slot-move-clear', receiveMoveClear)
+  window.addEventListener('keydown', exitCompact)
+  window.addEventListener('cw-wall-titles', receiveTitles)
+  receiveTitles()
+  window.addEventListener('message', frameAction)
+  window.addEventListener('cw-raid', receiveRaid)
+  window.addEventListener('cw-chat', chatResult)
+  window.addEventListener('cw-chat-logout', resetChat)
+  window.addEventListener('cw-restore-chat', receiveChat)
+  window.addEventListener('cw-chat-elsewhere', receiveElsewhere)
+  document.addEventListener('visibilitychange', showPins)
+  window.addEventListener('cw-ready', showPins)
+  showPins()
+  window.addEventListener('cw-ready', restoreChat)
+  window.addEventListener('cw-player-menu', playerMenu)
+  window.addEventListener('cw-ready', hydrate)
+  window.addEventListener('cw-save-error', saveError)
+  window.addEventListener('cw-wall-rename-error', renameError)
+  hydrate()
+  saveWall()
+  restoreChat()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', reportFullscreen)
+  raids.stop()
+  window.removeEventListener('cw-channel-audio', receiveChannelAudio)
+  window.removeEventListener('cw-channel-audio-dropped', dropChannelAudio)
+  window.removeEventListener('cw-chat-wall-add', receiveChatAdd)
+  window.removeEventListener('cw-slot-move-place', receiveMovePlace)
+  window.removeEventListener('cw-slot-move-result', receiveMoveResult)
+  window.removeEventListener('cw-slot-move-clear', receiveMoveClear)
+  window.removeEventListener('keydown', exitCompact)
+  window.removeEventListener('cw-wall-titles', receiveTitles)
+  window.removeEventListener('message', frameAction)
+  window.removeEventListener('cw-raid', receiveRaid)
+  window.removeEventListener('cw-chat', chatResult)
+  window.removeEventListener('cw-chat-logout', resetChat)
+  window.removeEventListener('cw-restore-chat', receiveChat)
+  window.removeEventListener('cw-chat-elsewhere', receiveElsewhere)
+  document.removeEventListener('visibilitychange', showPins)
+  window.removeEventListener('cw-ready', showPins)
+  window.removeEventListener('cw-ready', restoreChat)
+  window.removeEventListener('cw-player-menu', playerMenu)
+  window.removeEventListener('cw-ready', hydrate)
+  window.removeEventListener('cw-save-error', saveError)
+  window.removeEventListener('cw-wall-rename-error', renameError)
+})
+let lastPatrol = false
+let lastSaved = encodeWall(savedWall())
+let lastVisible = initial.slots.slice(0,initial.layout).join(',')
+function savedWall(): SavedWall {
+  return {...patrol.saved(), masterVolume:masterVolume.value, toolbarCollapsed:compact.value, sidebarCollapsed:!expanded.value, chatHidden:chatHidden.value}
+}
+function encodeWall(state: SavedWall) {
+  return JSON.stringify(desktop ? {...state, channelAudio: undefined} : state)
+}
+type ChangeSource = { move:{token:string; position:number} } | { swap:{ticket:number; ready?:boolean} } | { placement:{plugin:string; position:number} } | { grow:{plugin:string; position:number; ticket:string} } | 'menu' | 'shortcut' | 'plugin' | 'other_window'
+let changeSource: ChangeSource | undefined
+function markChange(source: ChangeSource) {
+  changeSource = source
+  queueMicrotask(() => {
+    void nextTick(() => { if (changeSource === source) changeSource = undefined })
+  })
+}
+const {leasedPlacement, displayLayout} = patrol
+let grow: {ticket:string; plugin:string; login:string; index:number; layout:number; submitted?:string} | undefined
+let growTimer: number | undefined
+function saveWall(force = false, source = changeSource) {
+  if (!ready.value || pendingWrite) return
+  const state = savedWall()
+  const visible = slots.value.slice(0,layout.value)
+  const encoded = encodeWall(state)
+  const updates: Record<string, {audio: TileAudio; replace: boolean}> = Object.create(null)
+  if (desktop && !running.value) {
+    for (const [login, audio] of patrol.channelAudio.value) {
+      const previous = lastAudio.get(login)
+      if (!sameAudio(previous, audio)) {
+        updates[login] = {audio, replace: !!previous}
+      }
+    }
+  }
+  const changedAudio = Object.keys(updates).length > 0
+  if (!force && !changedAudio && running.value === lastPatrol && encoded === lastSaved && visible.join(',') === lastVisible) return
+  if (leasedPlacement.value) {
+    cancelGrow()
+    force = true
+  }
+  try {
+    if (desktop) {
+      window.casterSaveWall?.(!force && encoded === lastSaved && !changedAudio ? null : state, visible, running.value, wallPlayback(tiles.value), changedAudio ? updates : undefined, changedAudio ? ++audioRevision : undefined, source)
+      if (changedAudio) {
+        Object.keys(updates).forEach(login => pendingAudio.set(login, audioRevision))
+        lastAudio = snapshotAudio(patrol.channelAudio.value)
+      }
+      publishPlaying()
+    }
+    else localStorage.setItem(storageKey, encoded)
+    lastPatrol = running.value
+    lastSaved = encoded
+    lastVisible = visible.join(',')
+  } catch { saveError() }
+}
+watch([layout, slots, locks, savedSlots, patrol.tileAudio, patrol.channelAudio, masterMuted, masterVolume, groupMuted, groups, seconds, manual, running], () => saveWall(), {deep:true})
+watch([compact, expanded, chatHidden], () => saveWall(), {flush:'sync'})
+const guestChannels = computed(() => {
+  const logins = new Set([...slots.value,...savedSlots.value,...groups.value.flatMap(group => group.urls.map(parseChannel))])
+  return [...logins].filter(Boolean).map(login => ({login,name:login,broadcaster_id:login}))
+})
+function placement(id:string,index:number) {
+  if (running.value || !ready.value || index < 0 || index >= layout.value) return
+  const live = sidebar?.liveLogins(id)
+  if (live) return planGroup(slots.value,layout.value,index,live)
+}
+function addStreams(item: DragItem, dropIndex?: number) {
+  if (refuseEdit()) return
+  if (running.value) return notify(t('Stop patrol before placing groups or channels.'))
+  if (!ready.value || item.type === 'tile') return
+  if (dropIndex !== undefined && locks.value.has(dropIndex + 1)) return
+  if (allLocked.value) return notify(t('All stream slots are locked.'))
+  const index = dropIndex ?? 0
+  const plan = item.type === 'group' ? placement(item.id,index) : planGroup(slots.value,layout.value,index,[item.channel.login])
+  if (!plan) return
+  if (plan.missing === 1) return notify(t('The wall holds 64 slots and 1 more is needed. No channel was added.'))
+  if (plan.missing) return notify(t('The wall holds 64 slots and {a} more are needed. No channel was added.', { a: plan.missing }))
+  if (!plan.additions.length && !plan.restored.length) return notify(item.type === 'group' ? t('No streams to add. Members are already on the stream wall or offline.') : t('This channel is already on the stream wall.'))
+  layout.value = plan.size
+  for (const addition of plan.additions) setSlot(addition.index,addition.login)
+  followAddedStreams(plan.additions, item.type === 'group' && dropIndex !== undefined ? 'droppedGroup' : 'added')
+}
+const { grabbing, ghost, position, target, groupTarget, grab, nativeGrab, nativeDragging, cancel } = useChannelDrag(index => locks.value.has(index + 1), (index, item, group) => {
+  if (locks.value.has(index + 1)) return
+  if (group) return sidebar?.drop(group,item)
+  if (item.type === 'channel') return commitLink(() => item.channel.login)
+  if (index < 0) return
+  if (item.type === 'group') return addStreams(item,index)
+  const { source, login } = item
+  if (running.value || index >= layout.value || parseChannel('https://www.twitch.tv/' + login) !== login) return
+  if (source < layout.value && source !== index && slots.value[source] === login) swapSlots(source, index)
+}, (hit, item) => {
+  if (hit && item?.type === 'channel') previewLink(hit, true, false)
+  else clearLink()
+})
+function selectTile(slot: number, focusWall = true) {
+  navigatingFromBlank = false
+  chooseAudioSlot(slot)
+  if (focusWall && !document.activeElement?.matches('.tile h2')) wallElement.value?.focus({preventScroll:true})
+}
+const { target: linkTarget, background: linkBackground, paste: pasteLink, preview: previewLink, clear: clearLink, commit: commitLink } = useChannelLinks(wallElement, slot => locks.value.has(slot),
+  () => ready.value && !running.value && (!grabbing.value || ghost.value?.type === 'channel') && !drawerOpen?.value,
+  (slot, login) => {
+    if (!login) return notify(t('Enter a valid Twitch channel URL.'))
+    navigatingFromBlank = false
+    if (slots.value[slot - 1] !== login) {
+      placeStream(slot - 1, login)
+      focusAddedSlot(slot)
+    } else {
+      openStreamChats([login])
+      if (positions.value[focusedId.value ?? -1] !== slot) focusAddedSlot(slot)
+    }
+    if (document.activeElement?.matches('.tile h2, .tile video, .link-paste textarea')) wallElement.value?.focus({preventScroll:true})
+  }, () => !allLocked.value && slots.value.includes(''), login => {
+    if (!login) return notify(t('Enter a valid Twitch channel URL.'))
+    choose(login)
+  }, (slot, token) => window.casterMoveSlot?.({phase:'drop',slot,token}))
+function positionWallDropLabel(label: HTMLElement) {
+  const wall = wallElement.value
+  if (!wall) return
+  label.classList.remove('wall-drop-footer')
+  const bounds = wall.getBoundingClientRect()
+  const badge = label.getBoundingClientRect()
+  const center = bounds.top + bounds.height / 2
+  const half = badge.height / 2
+  const blockers = Array.from(wall.querySelectorAll('.tile:not(.parked) :is(.tile-heading, .tile-bar, .player-space button, .add-mark)'), node => node.getBoundingClientRect())
+    .filter(rect => rect.height && rect.right > badge.left && rect.left < badge.right)
+  const candidates = [center, ...blockers.flatMap(rect => [rect.top - half - 4, rect.bottom + half + 4])]
+    .filter(y => y - half >= bounds.top && y + half <= bounds.bottom)
+    .sort((a, b) => Math.abs(a - center) - Math.abs(b - center))
+  const position = candidates.find(y => blockers.every(rect => y + half <= rect.top || y - half >= rect.bottom))
+  label.classList.toggle('wall-drop-footer', position === undefined)
+  label.style.top = position === undefined ? '' : position - bounds.top + 'px'
+}
+const vPlaceWallDrop = { mounted: positionWallDropLabel, updated: positionWallDropLabel }
+function placeStream(index: number, login: string) {
+  if (refuseEdit()) return
+  if (running.value || locks.value.has(index + 1)) return
+  if (!login) return closeStream(index)
+  const changed = slots.value[index] !== login
+  setSlot(index, login)
+  if (!changed) return
+  followAddedStreams([{index, login}])
+  if (playerPreferences.value.audio_follows_selection && audioSlot.value === index + 1) {
+    focusAddedSlot(index + 1)
+  }
+}
+const swapBusy = ref(false)
+let busyTimer: number | undefined
+function refuseEdit() {
+  if (!pendingWrite) return false
+  swapBusy.value = true
+  clearTimeout(busyTimer)
+  busyTimer = window.setTimeout(() => swapBusy.value = false, 1800)
+  return true
+}
+let press: {id:number; blocked:boolean; index:number; login:string} | undefined
+function rememberPress(event:PointerEvent) {
+  if (!event.isPrimary) return
+  const tile = event.target instanceof Element && event.target.closest<HTMLElement>('.tile[data-slot]')
+  const index = tile ? Number(tile.dataset.slot) - 1 : -1
+  press = {id:event.pointerId, blocked:!!pendingWrite && !outsideWall(event), index, login:slots.value[index]}
+}
+function cancelPress(event:PointerEvent) {
+  if (press?.id === event.pointerId) press = undefined
+}
+function checkPress(event:MouseEvent) {
+  if (!press || !event.detail) return
+  if (event instanceof PointerEvent && event.pointerId > 0 && event.pointerId !== press.id) return
+  if (press.blocked || (press.index >= 0 && slots.value[press.index] !== press.login)) {
+    event.stopImmediatePropagation()
+    event.preventDefault()
+  }
+  press = undefined
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', rememberPress, true)
+  window.addEventListener('pointercancel', cancelPress, true)
+  window.addEventListener('click', checkPress, true)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', rememberPress, true)
+  window.removeEventListener('pointercancel', cancelPress, true)
+  window.removeEventListener('click', checkPress, true)
+})
+function outsideWall(event:Event) {
+  return event.target instanceof Element && !!event.target.closest('#chat-pane, .wall-toast') && !event.target.closest('.chat-channel-avatar')
+}
+function blockWriteInput(event:Event) {
+  if (outsideWall(event) || !refuseEdit()) return
+  event.stopImmediatePropagation()
+  event.preventDefault()
+}
+function beginWrite(write:WallWrite) {
+  const guard = new AbortController()
+  for (const type of ['pointerdown','click','keydown','beforeinput','input','change','paste','dragstart','drop']) {
+    window.addEventListener(type, blockWriteInput, {capture:true,signal:guard.signal})
+  }
+  let timer:number
+  if ('ticket' in write) {
+    const {ticket} = write
+    window.addEventListener('pagehide', () => answerSwap(ticket, false), {signal:guard.signal})
+    timer = window.setTimeout(() => {
+      if (!pendingWrite || !('ticket' in pendingWrite) || pendingWrite.ticket !== ticket) return
+      pendingWrite.timer = window.setTimeout(reloadWrite, 2000)
+      answerSwap(ticket)
+    }, 1800)
+  } else timer = window.setTimeout(reloadWrite, 8000)
+  pendingWrite = {...write, guard, timer, hostChanges:[]}
+}
+function afterWrite(change:HostChange) {
+  if (pendingWrite) return pendingWrite.hostChanges.push(change)
+  if ('raid' in change) {
+    if (change.owner === account) raids.receive(change.raid)
+    return
+  }
+  const {slot, login} = change
+  markChange('other_window')
+  if (running.value) patrol.clearMovedSlot(slot - 1, login)
+  else if (slot > 0 && slots.value[slot - 1] === login) closeStream(slot - 1)
+}
+function releaseWrite() {
+  pendingWrite?.guard.abort()
+  clearTimeout(pendingWrite?.timer)
+  pendingWrite = undefined
+}
+function finishWrite(apply?:() => void) {
+  const changes = pendingWrite?.hostChanges ?? []
+  releaseWrite()
+  apply?.()
+  for (const change of changes) afterWrite(change)
+  saveWall()
+}
+function prepareSwap(ticket:number, index:number, expected:string) {
+  const input = wallElement.value?.querySelector<HTMLInputElement>(`.tile[data-slot="${index + 1}"] input[type=url]`)
+  const accepted = ready.value && !running.value && !grow && !pendingWrite &&
+    (!input || (input !== document.activeElement && !input.value)) &&
+    !grabbing.value && !nativeDragging.value && !document.querySelector('dialog[open], .workspace :active, .tile.editing') &&
+    index < layout.value && !locks.value.has(index + 1) && slots.value[index] === expected && savedSlots.value[index] === expected
+  if (accepted) {
+    saveWall()
+    beginWrite({ticket})
+  }
+  answerSwap(ticket, accepted)
+}
+function answerSwap(ticket:number, ready?:boolean) {
+  window.casterSaveWall?.(null, slots.value.slice(0,layout.value), running.value, wallPlayback(tiles.value),
+    undefined, undefined, {swap:{ticket,ready}})
+}
+onBeforeUnmount(() => {
+  clearTimeout(busyTimer)
+  if (pendingWrite && 'ticket' in pendingWrite) answerSwap(pendingWrite.ticket, false)
+  releaseWrite()
+})
+function cancelSwap(ticket:number) {
+  if (pendingWrite && 'ticket' in pendingWrite && pendingWrite.ticket === ticket) finishWrite()
+}
+function applyCommittedSwap(ticket:number, index:number, login:string, revision:number, focusAfter:boolean) {
+  if (!pendingWrite || !('ticket' in pendingWrite) || pendingWrite.ticket !== ticket || revision <= (window.__cwWallRevision ?? 0)) return
+  finishWrite(() => {
+    zoomed.value = undefined
+    window.__cwWallRevision = revision
+    setSlot(index, login, true)
+    if (focusAfter && login) focusAddedSlot(index + 1, 'command')
+  })
+}
+function swapSlots(source: number, index: number) {
+  if (refuseEdit()) return
+  if (running.value || locks.value.has(source + 1) || locks.value.has(index + 1)) return
+  const login = slots.value[source]
+  const from = positions.value.indexOf(source + 1)
+  const to = positions.value.indexOf(index + 1)
+  positions.value[from] = index + 1
+  positions.value[to] = source + 1
+  const level = manual.value[source]
+  const other = manual.value[index]
+  setSlot(source, slots.value[index],true)
+  setSlot(index, login,true)
+  manual.value[index] = level
+  manual.value[source] = other
+  if (audioSlot.value === source + 1) moveAudioFocus(source + 1, index + 1)
+  else if (audioSlot.value === index + 1) moveAudioFocus(index + 1, source + 1)
+}
+function loadPreset(group: Group) {
+  if (refuseEdit()) return
+  const wall = restore(group)
+  notifyHiddenLock(wall.layout)
+  const slot = audioSlot.value
+  patrol.load(wall)
+  if (slot && (slot > layout.value || !slots.value[slot - 1])) moveAudioFocus(slot, 0)
+}
+const preview = computed(() => ghost.value?.type === 'group' && !locks.value.has(target.value + 1) ? placement(ghost.value.id,target.value) : undefined)
+const highlights = computed(() => new Set(preview.value ? [
+  ...preview.value.restored,...preview.value.additions.map(entry => entry.index)
+] : []))
+function grabTile(event: PointerEvent | DragEvent, index: number) {
+  const login = slots.value[index]
+  if (pendingWrite || running.value || locks.value.has(index + 1)) return event.preventDefault()
+  const item = {type:'tile',login, name:channelTitle(login),avatar:channelAvatar(login),source:index} as const
+  if (event instanceof DragEvent) nativeGrab(event,item)
+  else grab(event,item)
+}
+function choosePosition(login: string, quiet = false) {
+  if (running.value) {
+    if (!quiet) notify(t('Stop patrol before editing the layout.'))
+    return
+  }
+  if (!ready.value || !login || parseChannel('https://www.twitch.tv/' + login) !== login) return
+  if (allLocked.value) {
+    if (!quiet) notify(t('All stream slots are locked.'))
+    return
+  }
+  const index = slots.value.indexOf('')
+  if (index < 0) {
+    if (!quiet) notify(t('All 64 slots are in use.'))
+    return
+  }
+  const lastOccupied = slots.value.reduce((last, slot, i) => slot ? i : last, index)
+  const size = index < layout.value ? layout.value : layouts.find(n => n > Math.max(lastOccupied, index))!
+  return {index, layout:size}
+}
+
+function choose(login: string, followChat = true) {
+  if (refuseEdit()) return
+  const target = choosePosition(login)
+  if (!target) return
+  layout.value = target.layout
+  if (followChat) placeStream(target.index, login)
+  else setSlot(target.index, login)
+}
+
+function cancelGrow() {
+  clearTimeout(growTimer)
+  grow = undefined
+  leasedPlacement.value = undefined
+}
+onBeforeUnmount(cancelGrow)
+watch([layout, slots, savedSlots, locks, running], () => {
+  if (!grow) return
+  const applied = !!leasedPlacement.value
+  cancelGrow()
+  if (applied) void nextTick(() => saveWall(true))
+}, {deep:true, flush:'sync'})
+
+function startPatrol() {
+  if (refuseEdit()) return
+  cancel()
+  const applied = !!leasedPlacement.value
+  cancelGrow()
+  saveWall(applied)
+  patrol.start()
+}
+
+function prepareGrow(login: string, plugin: string, ticket: string) {
+  if (pendingWrite || grow || !ready.value || running.value) {
+    if (grow?.ticket !== ticket) window.casterConfirmGrow?.('busy:' + ticket)
+    return
+  }
+  if (slots.value.includes(login) || !window.casterSaveWall) return
+  const target = choosePosition(login, true)
+  if (!target) return
+  grow = {login, plugin, ticket, ...target}
+  growTimer = window.setTimeout(() => {
+    cancelGrow()
+    window.casterConfirmGrow?.(ticket)
+  }, 5000)
+  window.casterConfirmGrow?.(ticket)
+}
+
+function approveGrow(ticket: string, plugin: string | null, expires: number | null) {
+  if (!grow || grow.ticket !== ticket || leasedPlacement.value) return
+  if (plugin !== grow.plugin || !expires || Date.now() >= expires) return cancelGrow()
+  clearTimeout(growTimer)
+  const placement = grow
+  let checks = 0
+  function reconcile() {
+    if (grow !== placement) return
+    if (++checks > 5) {
+      cancelGrow()
+      window.location.reload()
+      return
+    }
+    growTimer = window.setTimeout(reconcile, 500)
+    window.casterConfirmGrow?.(ticket)
+  }
+  growTimer = window.setTimeout(reconcile, 500)
+  leasedPlacement.value = placement
+  void nextTick(() => {
+    if (grow !== placement) return
+    const {index, login, layout} = placement
+    const {state, visible} = proposedPlacement(index, login, layout)
+    placement.submitted = encodeWall(state)
+    try {
+      window.casterSaveWall?.(state, visible, false, wallPlayback(tiles.value), undefined, undefined,
+        {grow:{plugin,ticket,position:index + 1}})
+    } catch {
+      cancelGrow()
+      saveError()
+    }
+  })
+}
+
+function finishGrow(ticket: string, committed: boolean) {
+  if (!grow || grow.ticket !== ticket) return
+  const placement = grow
+  cancelGrow()
+  if (committed && placement.submitted) {
+    layout.value = placement.layout
+    placeStream(placement.index, placement.login)
+    lastSaved = placement.submitted
+    lastVisible = slots.value.slice(0,layout.value).join(',')
+    reportSlots()
+    focusAddedSlot(placement.index + 1, 'command')
+  }
+  saveWall()
+}
+useWallCommands({ mark:(plugin, position) => markChange(plugin && position ? {placement:{plugin,position}} : 'plugin'), ready, running, layout, slots, locks, positions, setTileVolume: patrol.setTileVolume, focusedId, resize: resizeWall, select: selectStream,
+  choose: login => choose(login, false),
+  prepareGrow, approveGrow, commitGrow: finishGrow,
+  refuseEdit, prepareSwap, cancelSwap, replaceSwap: applyCommittedSwap, swap: swapSlots, focusForZoom, focusAdded: slot => focusAddedSlot(slot, 'command'), set: setSlot })
+const cols = computed(() => columns[layouts.indexOf(displayLayout.value)])
+const supportedSource =
+  ['localhost', '127.0.0.1'].includes(window.location.hostname) && window.location.protocol === 'http:'
+const liveChat = ref<InstanceType<typeof LiveChat>>()
+const whisperBlocked = computed(() => liveChat.value?.whisperBlocked ?? false)
+function openWhisper(login: string, recipient: string) {
+  return !guest.value && chatLogin.value === login && (liveChat.value?.openWhisper(login, recipient) ?? false)
+}
+defineExpose({ session, choose, visibleLogins, guest, chatLogin, openWhisper, whisperBlocked })
+const canRenameWall = () => !!window.casterRenameWall
+
+</script>
+
+<template>
+<div class="workspace" @click="resumeNavigation" :class="{expanded:showSidebar, compact, dragging: grabbing, bare}">
+  <div v-if="swapBusy" class="swap-busy" role="status"><ArrowLeftRight :size="16" aria-hidden="true"/>{{ t('Moving channels. Try your edit again.') }}</div>
+  <slot name="sidebar" :session="session" :visibleLogins="visibleLogins" :guestChannels="guestChannels" :groupTarget="groupTarget" :grabbing="grabbing" :ghost="ghost" :cancel="cancel" :choose="choose" :addStreams="addStreams" :grab="grab" :nativeGrab="nativeGrab"/>
+  <div class="view">
+  <PatrolDrawer ref="drawer" @closed="focusPatrol" v-model:groups="groups" v-model:seconds="seconds" :snapshot="patrol.snapshot" :avatar="channelAvatar" :available="desktop" @start="startPatrol" @load="loadPreset"/>
+  <header class="wall-toolbar">
+    <WallName :ready="ready && canRenameWall()"/>
+    <div v-if="running" class="patrol-controls">
+      <RefreshCw :size="18"/><strong :title="current.name">{{ current.name }}</strong>
+      <span>{{ index+1 }} / {{ groups.length }}</span><span>{{ t('{a} s', { a: remaining }) }}</span>
+      <button :aria-label="t('Previous preset')" :title="t('Previous preset')" @click="patrol.show(index-1)"><SkipBack :size="16"/></button>
+      <button ref="patrolPause" :aria-label="paused ? t('Resume patrol') : t('Pause patrol')" :title="paused ? t('Resume patrol') : t('Pause patrol')" @click="patrol.pause"><component :is="paused ? Play : Pause" :size="16"/></button>
+      <button :aria-label="t('Next preset')" :title="t('Next preset')" @click="patrol.show(index+1)"><SkipForward :size="16"/></button>
+      <button :aria-label="t('Stop patrol')" :title="t('Stop patrol')" @click="patrol.stop(); focusPatrol()"><Square :size="16"/>{{ t('Stop') }}</button>
+    </div>
+    <template v-else>
+    <button type="button" class="sidebar-toggle compact-toggle" :aria-expanded="!compact" :title="compact ? t('Show layout bar') : t('Hide layout bar')" :aria-label="compact ? t('Show layout bar') : t('Hide layout bar')" @click="cancel(); compact = !compact">
+      <PanelLeft/>
+    </button>
+    <nav v-show="!compact" :aria-label="t('Stream wall layouts')"><button v-for="n in layouts" :key="n" type="button"
+      :aria-label="layoutName(n)" :title="layoutName(n)" :aria-pressed="layout === n" @click="resizeWall(n)" :disabled="!ready">
+      <span aria-hidden="true" class="layout-glyph" :class="'layout-' + n" :style="{'--cols': columns[layouts.indexOf(n)]}"><i v-for="i in n" :key="i"></i></span>{{ n }}
+    </button></nav>
+    <p v-show="!compact">{{ activeCount }} / {{ layout }}</p>
+    </template>
+    <MasterVolume v-if="running || !compact" :disabled="!ready" :muted="effectiveMute" @toggle="toggleWallMute" @volume="patrol.setVolume"/>
+    <button v-show="!running && !compact" type="button" class="clear-layout" :disabled="!activeCount || allLocked" :title="t('Close all streams in this layout')" :aria-label="t('Close all streams in this layout')" @click="clearLayout"><CircleStop :size="18" aria-hidden="true"/></button>
+    <button v-if="!running" ref="patrolOpen" class="patrol-open" :aria-label="t('Patrol')" :title="t('Patrol')" :disabled="!ready" @click="drawer?.open()"><RefreshCw :size="17"/><span>{{ t('Patrol') }}</span></button>
+    <button v-if="chatLogin" type="button" class="sidebar-toggle chat-toggle" aria-controls="chat-pane"
+      :aria-expanded="!chatHidden" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="chatHidden = !chatHidden"><PanelLeft/></button>
+    <WindowPin/>
+    <slot name="toolbar"/>
+  </header>
+  <RaidInvitations v-if="invitations.length" :invitations="invitations" :enlarged="!!zoomed"
+    :docked="zoomChat" :raid-text="raidText" @dismiss="dismiss"/>
+
+  <div class="wall-row" :class="{'zoom-chat':zoomChat}">
+  <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @keydown="navigateWall"
+    @paste="($event.target !== wallElement || !navigatingFromBlank) && pasteLink($event)" :class="['layout-' + displayLayout, {dragging:linkTarget || linkBackground, 'wall-link-target':linkBackground && !allLocked && slots.includes('')}]" :style="{'--cols': cols}">
+  <StreamTile v-for="{slot,id,login,audio:volume} in tiles" :key="id" :data-player-id="id" :manual="manual[slot-1] ?? ''"
+    :focused="focusedId === id" :focus-mute="slotAudioMute(slot)" @toggle-focus-audio="toggleSlotAudio(slot)" @select="selectTile(slot)"
+    :start-paused="pausedPlayers.get(id) === login" @suspend="suspendPlayer(id,login,$event)"
+    @update:manual="slot && !refuseEdit() && (manual[slot-1] = quality($event))" :audio="volume" :style="{order:slot}"
+    :model-value="login" @update:model-value="placeStream(slot-1,$event)" :slot-number="slot" :data-slot="slot || undefined"
+    :guest="guest" :background="!slot" :patrol="running" :locked="!running && locks.has(slot)" @toggle-lock="!refuseEdit() && patrol.toggleLock(slot-1); cancel()"
+    :blocked="!running && locks.has(slot) && (linkTarget === slot || target === slot-1)" :silence="groupMuted || leasedPlacement?.index === slot - 1" :inert="!slot || leasedPlacement?.index === slot - 1"
+    :channel-title="channelTitle(login)" :stream-title="streams.get(login)?.title" :viewers="slot ? viewers(login) : undefined" :channel-avatar="channelAvatar(login)"
+    :link-preview="slot > 0 && !locks.has(slot) && linkTarget === slot" :chat-open="tabs.includes(login)"
+    :smaller-layout="running ? undefined : smallerLayout" @move="grabTile($event,slot-1)" @native-move="grabTile($event,slot-1)" @reduce="markChange('menu'); reduceLayout()" @menu-change="markChange('menu')"
+    @video-click="(count, tile) => videoClick(slot, count, tile)" @follow="followClicks(login)" @chat="openChat(slot)" @notify="notify"
+    :class="{'link-target':slot && !locks.has(slot) && linkTarget === slot, 'drop-target':slot && !locks.has(slot) && !running && (ghost?.type === 'group' ? highlights.has(slot-1) : ghost?.type === 'tile' && target === slot-1), parked:!slot}"/>
+  <span v-if="linkBackground" v-place-wall-drop="wallSize" class="channel-drop-label wall-drop-label" :class="{muted:allLocked || !slots.includes('')}">{{ allLocked ? t('All stream slots are locked.') : slots.includes('') ? t('Add as new slot') : t('All 64 slots are in use.') }}</span>
+  <slot name="wall"/>
+</div>
+<p v-else-if="!supportedSource">{{ t('Open the viewing page from the CasterWall app.') }}</p>
+  <aside v-if="chatLogin" id="chat-pane" class="chat-pane" :inert="chatHidden || (!!zoomed && !zoomChat)" aria-labelledby="chat-heading" @keydown.esc.stop="closeChat()">
+    <ChatTabs v-model="chatLogin" @choose="focusChatStream" :tabs="tabs" @reorder="tabs = $event" :title="channelTitle" :avatar="channelAvatar"/>
+    <div class="chat-heading">
+      <ChatChannelAvatar :name="channelTitle(chatLogin)" :avatar="channelAvatar(chatLogin)" :present="visibleLogins.includes(chatLogin)" :patrol="running" :unavailable="!ready" @add="addDockedChannel(chatLogin)"/>
+      <div class="chat-title"><h2 id="chat-heading" tabindex="0" :title="channelTitle(chatLogin)">{{ channelTitle(chatLogin) }}</h2><span aria-hidden="true">{{ channelTitle(chatLogin) }}</span></div>
+      <button v-if="zoomChat" type="button" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="chatHidden = true"><PanelLeft/></button>
+      <button type="button" :aria-label="t('Pop out chat')" :title="t('Pop out chat')" @click="externalChat()"><MessageSquareShare :size="18" aria-hidden="true"/></button>
+      <button ref="closeButton" :disabled="popoutTimers.has(chatLogin)" type="button" :aria-label="t('Close chat')" :title="t('Close chat')" @click="closeChat()"><X :size="18" aria-hidden="true"/></button></div>
+    <p v-if="popoutError" class="popout-status" role="status">{{ popoutError }}</p>
+    <GuestChat v-if="guest" :key="chatLogin" :login="chatLogin"/>
+    <LiveChat v-else ref="liveChat" @profile="(...args) => emit('profile', ...args)" :key="chatLogin" :login="chatLogin"/>
+  </aside>
+  </div>
+  </div>
+</div>
+<div v-if="ghost && !nativeDragging && !groupTarget?.sort" class="drag-ghost" aria-hidden="true" :style="{transform: `translate(${position.x}px, ${position.y}px)`}">
+  <span class="avatar">{{ ghost.name.slice(0,1) }}<img v-if="ghost.avatar" :src="ghost.avatar" alt="" referrerpolicy="no-referrer"/></span>
+  <div>{{ ghost.name }}
+    <template v-if="ghost.type === 'group' && target >= 0">
+      <small v-if="running">{{ t('Patrol is running. Cannot add.') }}</small>
+      <small v-else-if="preview?.missing">{{ preview.missing === 1 ? t('1 more slot needed') : t('{a} more slots needed', { a: preview.missing }) }}</small>
+      <small v-else-if="!highlights.size">{{ t('No streams to add') }}</small>
+      <template v-else-if="preview">
+        <small>{{ preview.size > layout ? t('Expand to {a} slots · ', { a: preview.size }) : '' }}{{ highlights.size === 1 ? t('Add 1 channel') : t('Add {a} channels', { a: highlights.size }) }}</small>
+        <span v-if="preview.size > layout" class="layout-glyph group-preview" :class="'layout-' + preview.size" :style="{'--cols':columns[layouts.indexOf(preview.size)]}">
+          <i v-for="n in preview.size" :key="n" :class="{highlight:highlights.has(n-1)}"></i>
+        </span>
+      </template>
+    </template>
+  </div>
+</div>
+</template>
+
+<style scoped>
+.swap-busy { position:fixed; left:50%; bottom:36px; transform:translateX(-50%); z-index:20; display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--toast-surface); color:var(--notification-text); border:1px solid var(--toast-border); border-radius:10px; pointer-events:none; }
+</style>

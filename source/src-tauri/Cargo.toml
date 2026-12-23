@@ -1,0 +1,67 @@
+[package]
+license = "GPL-3.0-only"
+name = "casterwall"
+version = "0.7.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+wry = "0.58"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["net", "macros", "time", "sync", "fs"] }
+base64 = "0.22"
+minisign-verify = "0.3"
+getrandom = "0.4"
+regex = "1"
+chrono = "0.4"
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+zip = { version = "9.9", default-features = false }
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "form", "query"] }
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
+tempfile = "3"
+rfd = { version = "0.17", default-features = false }
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
+futures-util = "0.3"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+wasmi = "2.0.6"
+font-kit = "0.14"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+webbrowser = "1"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAlert", "NSButton", "NSColor", "NSColorSpace", "block2", "NSColorPanel", "NSPanel", "NSEvent", "NSFont", "NSResponder", "NSScreen", "NSScrollView", "NSText", "NSTextView", "NSView", "NSWindow"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebViewConfiguration", "WKWebsiteDataStore"] }
+
+[profile.dev.package.wasmi]
+opt-level = 3
+
+[profile.dev.package.wasmi_core]
+opt-level = 3
+
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
+[profile.dev.package.wasmi_collections]
+opt-level = 3
