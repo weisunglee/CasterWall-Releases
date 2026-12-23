@@ -87,10 +87,6 @@ pub fn catalog(base: &Path, id: &str, tag: &str) -> BTreeMap<String, String> {
 }
 
 pub fn install(base: &Path, package: &Package) -> io::Result<()> {
-    install_enabled(base, package, true)
-}
-
-pub(super) fn install_enabled(base: &Path, package: &Package, enabled: bool) -> io::Result<()> {
     let target = folder(base, &package.manifest.id)?;
     let parent = base.join(FOLDER);
     fs::create_dir_all(&parent)?;
@@ -112,7 +108,9 @@ pub(super) fn install_enabled(base: &Path, package: &Package, enabled: bool) -> 
         }
     }
     let mut entries = state(base);
-    entries.insert(package.manifest.id.clone(), Entry { enabled });
+    entries
+        .entry(package.manifest.id.clone())
+        .or_insert(Entry { enabled: true });
     let replacing = match fs::rename(&target, &previous) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,

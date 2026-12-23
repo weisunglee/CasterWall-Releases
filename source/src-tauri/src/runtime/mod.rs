@@ -1321,7 +1321,7 @@ fn finish_add(base: &Path, loaded: &[Loaded], package: &Package) -> String {
     match store::install(base, package) {
         Ok(()) => {
             mark_replaced(loaded, package);
-            tr("Plugin added. Restart CasterWall to start it.").into()
+            tr("Plugin added.").into()
         }
         Err(_) => tr("Could not add the plugin. Check the folder and write permissions.").into(),
     }

@@ -1029,7 +1029,7 @@
   "Updates the installed version {}.": "將更新已安裝的 {} 版。",
   "This file is older than the installed version {}. Settings and data saved by the newer version are kept and may not suit the older one.": "這個檔案比已安裝的 {} 版舊。較新版本保存的設定與資料會保留，舊版不一定適用。",
   "CasterWall plugin": "CasterWall 外掛",
-  "Plugin added. Restart CasterWall to start it.": "已新增外掛。重新啟動 CasterWall 後開始執行。",
+  "Plugin added.": "已新增外掛。",
   "Could not add the plugin. Check the folder and write permissions.": "無法新增外掛。請檢查資料夾與寫入權限。",
   "Could not save the plugin list.": "無法儲存外掛清單。",
   "The plugin describes a setting that is not valid.": "外掛描述的設定無效。",

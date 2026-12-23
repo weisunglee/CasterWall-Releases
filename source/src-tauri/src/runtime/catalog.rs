@@ -479,7 +479,7 @@ pub(super) fn replace(
     } else if additions != Permissions::default() {
         return Ok(Some(additions));
     }
-    store::install_enabled(base, package, installed.enabled).map_err(|_| Failure::Write)?;
+    store::install(base, package).map_err(|_| Failure::Write)?;
     super::mark_replaced(loaded, package);
     if let Some(log) = crate::app_log::active() {
         log.fields(
