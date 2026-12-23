@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "sequence": 2,
-  "issued": 1797966437,
+  "sequence": 3,
+  "issued": 1797994711,
   "plugins": [
     {
       "id": "adfilter",
@@ -53,7 +53,7 @@
     },
     {
       "id": "points",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "requires": "0.6.0",
       "name": {
         "en": "Channel points",
@@ -63,9 +63,9 @@
         "en": "Fixed mode checks rewards on the visible wall and accrues for up to two channels you pick. Rotation automatically accrues and claims for up to two playing channels at a time.",
         "zh-TW": "固定模式會檢查目前畫面上播放中頻道的獎勵，並為你指定的最多兩個頻道累積。輪流模式會自動為播放中的頻道累積並領取獎勵，同時最多兩個頻道。"
       },
-      "url": "https://github.com/weisunglee/CasterWall-Releases/releases/download/plugin-points-1.0.5/points-1.0.5.cwplugin",
-      "size": 424640,
-      "sha256": "366c0726d339c20c74787a34d5d7651d328033401f9bd8a00f59c399ff5bacec"
+      "url": "https://github.com/weisunglee/CasterWall-Releases/releases/download/plugin-points-1.0.6/points-1.0.6.cwplugin",
+      "size": 442454,
+      "sha256": "7cb157074139a7dfb49ff64017a2708b70f4d30fe5748b6295e58847bdf5a4cb"
     },
     {
       "id": "streamerbot",
