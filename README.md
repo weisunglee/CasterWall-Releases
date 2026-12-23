@@ -77,21 +77,24 @@ cargo build --locked --features custom-protocol --manifest-path src-tauri/Cargo.
 
 ## Build installers
 
+Install Python 3.9 or later. On Windows, put LLVM clang-cl on PATH.
+
 Run these commands from the same directory as package.json after the steps above. Use a fresh checkout with no signing credentials. These local builds disable updater signing and do not produce official updates.
 
 On Apple silicon macOS, install Xcode command line tools and run
 
 ```bash
 rustup target add aarch64-apple-darwin
-APPLE_SIGNING_IDENTITY=- npm run tauri -- build --ci --target aarch64-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
+mac_target=$(mktemp -d /tmp/casterwall-release.XXXXXX)
+CARGO_TARGET_DIR="$mac_target" APPLE_SIGNING_IDENTITY=- python3 scripts/build_release.py npm run tauri -- build --ci --target aarch64-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
-Find the disk image in `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/`. On Windows x64 install Visual Studio Desktop development with C++, the Windows SDK and WebView2. In PowerShell 7.3 or newer run
+Find the disk image in `$mac_target/aarch64-apple-darwin/release/bundle/dmg/`. On Windows x64 install Visual Studio Desktop development with C++, the Windows SDK and WebView2. In PowerShell 7.3 or newer run
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc
 Set-Content -Path local-build.json -Encoding utf8NoBOM -Value '{"bundle":{"createUpdaterArtifacts":false}}'
-npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis --config "$PWD/local-build.json"
+py -3 scripts/build_release.py npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis --config "$PWD/local-build.json"
 ```
 
 Find the installer in `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`.
