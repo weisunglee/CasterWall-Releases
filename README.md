@@ -6,6 +6,19 @@ English · [繁體中文](README.zh-TW.md)
 
 CasterWall is a desktop app for watching many Twitch streams at once on a single wall. It runs on Windows x64 and Apple silicon Macs.
 
+This is the first public beta of CasterWall. It’s free, and you can watch as a guest without signing in to Twitch.
+
+### Features
+
+- Choose a layout with up to 64 streams on one wall.
+- Open extra stream walls for other monitors.
+- Use Patrol to cycle through saved layouts on a timer.
+- Set audio to follow the selected slot and, with the built-in player, remember volume by channel.
+- Let chat follow the selected slot, switch between chat tabs, or pop chat out into its own window.
+- When signed in, see which channels are in a Twitch Shared Chat and use whispers.
+- Organize channels into groups and drag a whole group onto the wall.
+- Add extra features with plugins.
+
 CasterWall is not affiliated with or endorsed by Twitch.
 
 [Source](source/) | [GPL-3.0-only](LICENSE) | [Plugin downloads](https://github.com/weisunglee/CasterWall-Plugins/releases) | [Plugin source](https://github.com/weisunglee/CasterWall-Plugins)
@@ -21,7 +34,7 @@ The other files in a release are for in-app updates. You don't need to download 
 
 ### Opening it the first time
 
-The app isn't signed or notarized yet, so your system may warn you the first time.
+Your system may show a warning the first time you open CasterWall or run the installer.
 
 - **macOS:** the app is ad hoc signed and has not been notarized by Apple, so macOS may block it from opening. Open CasterWall once, then go to System Settings → Privacy & Security and select **Open Anyway**.
 - **Windows:** if SmartScreen shows a warning when you run the installer, select **More info**, then **Run anyway**.
@@ -34,7 +47,7 @@ CasterWall updates itself from this repository. It checks at startup and every 3
 
 ## Plugins
 
-In CasterWall 0.7.2 or later, install and update plugins in Settings → Plugins. The old catalog for 0.7.0 and 0.7.1 closes when 0.7.2 ships. Update the app or download a compatible file from the [plugin page](https://casterwall.hannya.studio/en/plugins).
+Install and update plugins in Settings → Plugins, or download them from the [plugin page](https://casterwall.hannya.studio/en/plugins).
 
 Find each `.cwplugin` file under its own `plugin-<id>-<version>` tag in [CasterWall-Plugins](https://github.com/weisunglee/CasterWall-Plugins/releases).
 

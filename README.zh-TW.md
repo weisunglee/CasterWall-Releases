@@ -6,6 +6,19 @@
 
 CasterWall 是一款桌面程式，讓你在同一面直播牆上同時看很多個 Twitch 直播，支援 Windows x64 和 Apple Silicon Mac。
 
+這是 CasterWall 的第一個公開測試版。程式免費，不用登入 Twitch 也能以訪客身分觀看直播。
+
+### 主要功能
+
+- 選擇直播牆版型，一面最多可看 64 個直播。
+- 在其他螢幕開啟副直播牆。
+- 用巡邏功能定時輪換自訂版面。
+- 讓聲音跟隨選取的直播格，使用內建播放器時也可以依頻道記住音量。
+- 讓聊天室跟隨選取的直播格、切換頻道分頁，或把聊天室開成獨立視窗。
+- 登入後可查看 Twitch 共享聊天室有哪些頻道，也能收發私訊。
+- 用群組整理頻道，整組拖到直播牆。
+- 安裝外掛來增加功能。
+
 CasterWall 與 Twitch 無關，也未獲 Twitch 背書。
 
 [原始碼](source/) | [GPL-3.0-only 授權條款](LICENSE) | [外掛下載](https://github.com/weisunglee/CasterWall-Plugins/releases) | [外掛原始碼](https://github.com/weisunglee/CasterWall-Plugins)
@@ -21,7 +34,7 @@ CasterWall 與 Twitch 無關，也未獲 Twitch 背書。
 
 ### 第一次開啟
 
-程式目前還沒有正式簽章或公證，第一次開啟時系統可能會跳出警告。
+第一次開啟 CasterWall 或執行安裝檔時，系統可能會顯示警告。
 
 - macOS：主程式使用臨時簽章，未經 Apple 公證，macOS 可能阻擋開啟。先開啟一次 CasterWall，再到「系統設定 → 隱私權與安全性」，按「強制打開」。
 - Windows：執行安裝檔時若出現 SmartScreen 警告，按「其他資訊」，再按「仍要執行」。
@@ -34,7 +47,7 @@ CasterWall 會從這個儲存庫自動檢查更新。啟動時和之後每 30 �
 
 ## 外掛
 
-使用 CasterWall 0.7.2 以上版本時，可在「設定 → 外掛」安裝和更新外掛。0.7.2 發布當天會停用 0.7.0 與 0.7.1 的舊目錄。請升級主程式或從[外掛頁面](https://casterwall.hannya.studio/plugins)下載相容檔案。
+可在「設定 → 外掛」安裝和更新外掛，也可以從[外掛頁面](https://casterwall.hannya.studio/plugins)下載。
 
 每個 `.cwplugin` 檔都放在 [CasterWall-Plugins](https://github.com/weisunglee/CasterWall-Plugins/releases) 各自的 `plugin-<id>-<版本>` 標籤下。
 
