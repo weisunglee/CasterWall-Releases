@@ -10,6 +10,8 @@ import { Palette } from 'pulsoicon-vue/icons/palette'
 import { Download } from 'pulsoicon-vue/icons/download'
 import { Folder } from 'pulsoicon-vue/icons/folder'
 import { Activity } from 'pulsoicon-vue/icons/activity'
+import { BrandGithub } from 'pulsoicon-vue/icons/brand-github'
+import { Globe } from 'pulsoicon-vue/icons/globe'
 import { Heart } from 'pulsoicon-vue/icons/heart'
 import { ExternalLink } from 'pulsoicon-vue/icons/external-link'
 import { Info } from 'pulsoicon-vue/icons/info'
@@ -166,7 +168,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown',keys)
   for (const [name,fn] of Object.entries(events)) window.removeEventListener(name,fn)
 })
-function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'|'exportapplogs'|'opensponsor'|'openplugincatalog') {
+function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'|'exportapplogs'|'opensponsor'|'opengithubsource'|'openofficialwebsite'|'openplugincatalog') {
   message.value = ''
   window.casterAccount?.(action)
 }
@@ -297,11 +299,17 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
           <div class="row"><img src="/app-icon.png" width="40" height="40" alt=""><div>CasterWall {{ version }}<p>Powered by HannyaStudio</p></div></div>
           <div class="row">{{ t('Privacy contact') }} <span>support@hannya.studio</span></div>
           <div class="row">{{ t('Software update') }}<button :disabled="!available" @click="command('reviewupdate')">{{ t('Check for updates') }}</button></div>
-          <button type="button" class="row sponsor-link" :aria-label="t('Sponsor CasterWall · Opens in the system browser')" :title="t('Sponsor CasterWall · Opens in the system browser')" @click="command('opensponsor')">
-            <Heart class="sponsor-heart" :size="18" aria-hidden="true"/>
-            <span>{{ t('Sponsor') }}</span>
-            <ExternalLink class="sponsor-external" :size="16" aria-hidden="true"/>
-          </button>
+          <div class="row about-links">
+            <button type="button" class="sponsor-link" :aria-label="t('Sponsor CasterWall · Opens in the system browser')" :title="t('Sponsor CasterWall · Opens in the system browser')" @click="command('opensponsor')">
+              <Heart class="sponsor-heart" :size="18" aria-hidden="true"/>
+              <span>{{ t('Sponsor') }}</span>
+              <ExternalLink class="sponsor-external" :size="16" aria-hidden="true"/>
+            </button>
+            <div class="settings-icon-actions">
+              <button type="button" :aria-label="t('GitHub source · Opens in the system browser')" :title="t('GitHub source · Opens in the system browser')" @click="command('opengithubsource')"><BrandGithub :size="18" aria-hidden="true"/></button>
+              <button type="button" :aria-label="t('Official website · Opens in the system browser')" :title="t('Official website · Opens in the system browser')" @click="command('openofficialwebsite')"><Globe :size="18" aria-hidden="true"/></button>
+            </div>
+          </div>
         </div>
       </div>
       <p role="status">{{ t(message) }}</p>
@@ -346,7 +354,8 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
 .preferences select { flex-shrink:0; }
 .preferences select, .preferences fieldset input[type=search] { max-width:60%; min-width:0; padding:4px; border:1px solid var(--border); border-radius:5px; }
 .preferences .options button { font-size:13px; color:var(--accent); }
-.preferences .options .sponsor-link { width:100%; justify-content:flex-start; gap:8px; border:0; background:transparent; color:inherit; font-size:inherit; text-align:start; }
+.preferences .about-links { gap:20px; }
+.preferences .options .sponsor-link { display:flex; align-items:center; flex:1; padding:0; justify-content:flex-start; gap:8px; border:0; background:transparent; color:inherit; font-size:inherit; text-align:start; }
 .preferences .options .sponsor-link:hover { background:var(--control-hover); color:var(--accent); }
 .preferences .sponsor-heart { color:var(--accent); }
 .preferences .sponsor-external { margin-inline-start:auto; color:var(--muted); }

@@ -2333,8 +2333,19 @@ impl Bridge {
             let _ = oauth::open_browser(plugin_catalog_url(lang));
             return;
         }
+        let lang = crate::locale::current().tag();
+        let command = value["command"].as_str().unwrap_or_default();
+        if let Some(url) = about_project_url(command, lang) {
+            self.chat_diagnostics.log.fields(
+                Level::Info,
+                "about",
+                "opened",
+                json!({ "link": command, "lang": lang }),
+            );
+            let _ = oauth::open_browser(url);
+            return;
+        }
         if value["command"] == "opensponsor" {
-            let lang = crate::locale::current().tag();
             self.chat_diagnostics.log.fields(
                 Level::Info,
                 "sponsor",
@@ -4058,6 +4069,15 @@ fn plugin_catalog_url(lang: &str) -> &'static str {
     match lang {
         "zh-TW" => PLUGIN_CATALOG_URL_ZH,
         _ => PLUGIN_CATALOG_URL_EN,
+    }
+}
+
+fn about_project_url(command: &str, lang: &str) -> Option<&'static str> {
+    match (command, lang) {
+        ("opengithubsource", _) => Some("https://github.com/weisunglee/CasterWall-Releases"),
+        ("openofficialwebsite", "zh-TW") => Some("https://casterwall.hannya.studio"),
+        ("openofficialwebsite", _) => Some("https://casterwall.hannya.studio/en"),
+        _ => None,
     }
 }
 

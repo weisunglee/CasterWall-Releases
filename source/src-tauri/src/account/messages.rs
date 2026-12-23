@@ -314,6 +314,8 @@ pub(crate) const MESSAGES: [Message; 29] = [
                     "deletewhispers",
                     "reviewupdate",
                     "opensponsor",
+                    "opengithubsource",
+                    "openofficialwebsite",
                     "openplugincatalog",
                     "openapplogs",
                     "exportapplogs",
