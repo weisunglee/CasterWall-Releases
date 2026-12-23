@@ -53,6 +53,7 @@ Var RemoveCasterwallData
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\account.lock"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\dismissed-update.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugin-catalog-sequence.json"
+    Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugin-catalog-v2-sequence.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\logout-pending"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugins.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugins-adopted.json"

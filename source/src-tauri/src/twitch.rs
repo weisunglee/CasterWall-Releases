@@ -147,24 +147,7 @@ impl HelixRequest for reqwest::RequestBuilder {
             crate::app_log::outcome("whisper", "send", &response);
             return response;
         }
-        let retry_after = response.as_ref().ok().and_then(|reply| {
-            let header = |name: &str| {
-                reply
-                    .headers()
-                    .get(name)?
-                    .to_str()
-                    .ok()?
-                    .parse::<u64>()
-                    .ok()
-            };
-            header("retry-after").or_else(|| {
-                if reply.status() != StatusCode::TOO_MANY_REQUESTS {
-                    return None;
-                }
-                header("ratelimit-reset")
-                    .map(|reset| reset.saturating_sub(chrono::Utc::now().timestamp().max(0) as u64))
-            })
-        });
+        let retry_after = response.as_ref().ok().and_then(retry_after_seconds);
         let outcome = match &response {
             Ok(_) => "response",
             Err(error) if error.is_timeout() => "timeout",
@@ -184,6 +167,25 @@ impl HelixRequest for reqwest::RequestBuilder {
         }
         response
     }
+}
+
+pub(crate) fn retry_after_seconds(reply: &Response) -> Option<u64> {
+    let header = |name: &str| {
+        reply
+            .headers()
+            .get(name)?
+            .to_str()
+            .ok()?
+            .parse::<u64>()
+            .ok()
+    };
+    header("retry-after").or_else(|| {
+        if reply.status() != StatusCode::TOO_MANY_REQUESTS {
+            return None;
+        }
+        header("ratelimit-reset")
+            .map(|reset| reset.saturating_sub(chrono::Utc::now().timestamp().max(0) as u64))
+    })
 }
 
 fn helix_endpoint(path: &str) -> &'static str {
@@ -213,6 +215,7 @@ fn helix_endpoint(path: &str) -> &'static str {
         "moderation/warnings",
         "raids",
         "search/channels",
+        "shared_chat/session",
         "streams",
         "streams/followed",
         "streams/markers",

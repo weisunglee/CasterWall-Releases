@@ -13,7 +13,6 @@ import { Activity } from 'pulsoicon-vue/icons/activity'
 import { BrandGithub } from 'pulsoicon-vue/icons/brand-github'
 import { Globe } from 'pulsoicon-vue/icons/globe'
 import { Heart } from 'pulsoicon-vue/icons/heart'
-import { ExternalLink } from 'pulsoicon-vue/icons/external-link'
 import { Info } from 'pulsoicon-vue/icons/info'
 import { Search } from 'pulsoicon-vue/icons/search'
 import { CalendarClock } from 'pulsoicon-vue/icons/calendar-clock'
@@ -24,7 +23,7 @@ import { chatPreferencesReady, preferences, savePreferences } from './chatPrefer
 import AppearanceSettings from './AppearanceSettings.vue'
 import PluginManager from './PluginManager.vue'
 import { playerAvailable, playerPreferences, savePlayerPreferences } from './player'
-import { msg, t } from './i18n'
+import { locale, msg, t } from './i18n'
 
 const version = __APP_VERSION__
 const followKeywords = msg('follow selected slot in chat open chat automatically click slot select slot')
@@ -299,16 +298,24 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
           <div class="row"><img src="/app-icon.png" width="40" height="40" alt=""><div>CasterWall {{ version }}<p>Powered by HannyaStudio</p></div></div>
           <div class="row">{{ t('Privacy contact') }} <span>support@hannya.studio</span></div>
           <div class="row">{{ t('Software update') }}<button :disabled="!available" @click="command('reviewupdate')">{{ t('Check for updates') }}</button></div>
-          <div class="row about-links">
-            <button type="button" class="sponsor-link" :aria-label="t('Sponsor CasterWall · Opens in the system browser')" :title="t('Sponsor CasterWall · Opens in the system browser')" @click="command('opensponsor')">
-              <Heart class="sponsor-heart" :size="18" aria-hidden="true"/>
+          <div class="row about-link-row">
+            <button type="button" class="about-link" :aria-label="t('Sponsor CasterWall · Opens in the system browser')" :title="t('Sponsor CasterWall · Opens in the system browser')" @click="command('opensponsor')">
+              <Heart :size="18" aria-hidden="true"/>
               <span>{{ t('Sponsor') }}</span>
-              <ExternalLink class="sponsor-external" :size="16" aria-hidden="true"/>
             </button>
-            <div class="settings-icon-actions">
-              <button type="button" :aria-label="t('GitHub source · Opens in the system browser')" :title="t('GitHub source · Opens in the system browser')" @click="command('opengithubsource')"><BrandGithub :size="18" aria-hidden="true"/></button>
-              <button type="button" :aria-label="t('Official website · Opens in the system browser')" :title="t('Official website · Opens in the system browser')" @click="command('openofficialwebsite')"><Globe :size="18" aria-hidden="true"/></button>
-            </div>
+          </div>
+          <div class="row about-link-row">
+            <button type="button" class="about-link" :aria-label="t('GitHub source · Opens in the system browser')" :title="t('GitHub source · Opens in the system browser')" @click="command('opengithubsource')">
+              <BrandGithub :size="18" aria-hidden="true"/>
+              <span>GitHub</span>
+            </button>
+          </div>
+          <div class="row about-link-row">
+            <button type="button" class="about-link" :aria-label="t('Official website · Opens in the system browser')" :title="t('Official website · Opens in the system browser')" @click="command('openofficialwebsite')">
+              <Globe :size="18" aria-hidden="true"/>
+              <span>{{ t('Official website') }}</span>
+              <span class="about-link-address">casterwall.hannya.studio{{ locale === 'zh-TW' ? '' : '/en' }}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -354,11 +361,11 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
 .preferences select { flex-shrink:0; }
 .preferences select, .preferences fieldset input[type=search] { max-width:60%; min-width:0; padding:4px; border:1px solid var(--border); border-radius:5px; }
 .preferences .options button { font-size:13px; color:var(--accent); }
-.preferences .about-links { gap:20px; }
-.preferences .options .sponsor-link { display:flex; align-items:center; flex:1; padding:0; justify-content:flex-start; gap:8px; border:0; background:transparent; color:inherit; font-size:inherit; text-align:start; }
-.preferences .options .sponsor-link:hover { background:var(--control-hover); color:var(--accent); }
-.preferences .sponsor-heart { color:var(--accent); }
-.preferences .sponsor-external { margin-inline-start:auto; color:var(--muted); }
+.preferences .about-link-row { padding:0; }
+.preferences .options .about-link { display:flex; align-items:center; width:100%; min-height:inherit; gap:8px; padding:0; border:0; background:transparent; color:inherit; font-size:inherit; text-align:start; }
+.preferences .options .about-link:hover { background:var(--control-hover); color:var(--accent); }
+.preferences .about-link svg { flex:none; color:var(--accent); }
+.preferences .about-link-address { margin-inline-start:auto; color:var(--muted); text-align:end; overflow-wrap:anywhere; }
 .preferences button:disabled, .preferences input:disabled { opacity:.5; cursor:default; }
 .preferences input[type=checkbox] { appearance:none; width:34px; height:20px; border:0; border-radius:12px; padding:3px; background:var(--switch-off-surface); margin:0; cursor:pointer; }
 .preferences input[type=checkbox]::before { display:block; content:''; width:14px; height:14px; border-radius:50%; background:var(--control-text); }

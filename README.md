@@ -8,7 +8,7 @@ CasterWall is a desktop app for watching many Twitch streams at once on a single
 
 CasterWall is not affiliated with or endorsed by Twitch.
 
-[Source](source/) | [GPL-3.0-only](LICENSE) | [Plugins](https://github.com/weisunglee/CasterWall-Plugins)
+[Source](source/) | [GPL-3.0-only](LICENSE) | [Plugin downloads](https://github.com/weisunglee/CasterWall-Plugins/releases) | [Plugin source](https://github.com/weisunglee/CasterWall-Plugins)
 
 ## Download
 
@@ -34,9 +34,9 @@ CasterWall updates itself from this repository. It checks at startup and every 3
 
 ## Plugins
 
-Extra features come as plugins. Install and update the official ones inside the app from Settings → Plugins, or download them from the [plugin page](https://casterwall.hannya.studio/en/plugins).
+In CasterWall 0.7.2 or later, install and update plugins in Settings → Plugins. The old catalog for 0.7.0 and 0.7.1 closes when 0.7.2 ships. Update the app or download a compatible file from the [plugin page](https://casterwall.hannya.studio/en/plugins).
 
-Each plugin is released on its own, with a tag like `plugin-<id>-<version>`.
+Find each `.cwplugin` file under its own `plugin-<id>-<version>` tag in [CasterWall-Plugins](https://github.com/weisunglee/CasterWall-Plugins/releases).
 
 ## Website
 

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { t } from './i18n'
+import { locale, t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown } from 'pulsoicon-vue/icons/chevron-down'
 import { ChevronUp } from 'pulsoicon-vue/icons/chevron-up'
+import SharedChatRoster from './SharedChatRoster.vue'
+import type { Roster } from './sharedChat'
 import { useTabOrder } from './useTabOrder'
 
-const props = defineProps<{ tabs: string[]; title: (login: string) => string; avatar: (login: string) => string | undefined }>()
+const props = defineProps<{ tabs: string[]; rosters: Map<string, Roster>; unavailable: boolean; title: (login: string) => string; avatar: (login: string) => string | undefined }>()
 const selected = defineModel<string>({ required: true })
-const emit = defineEmits<{ reorder: [tabs: string[]]; choose: [login: string] }>()
+const emit = defineEmits<{ reorder: [tabs: string[]]; choose: [login: string]; add: [login: string] }>()
 const { order, dragging, start, guardClick, resetClick } = useTabOrder(() => props.tabs, tabs => emit('reorder', tabs))
 const nav = ref<HTMLElement>()
 const more = ref<HTMLButtonElement>()
@@ -18,10 +20,58 @@ const right = ref(false)
 const hint = ref('')
 const toggleLabel = computed(() => expanded.value ? t('Collapse chat tabs') : t('Expand chat tabs'))
 
+const host = ref('')
+const roster = computed(() => props.rosters.get(host.value))
+const anchor = ref(6)
+function separators(login: string) {
+  const names = props.rosters.get(login)?.partners.map(p => p.name) ?? []
+  if (locale.value === 'zh-TW') return names.slice(1).map(() => t(' and '))
+  return new Intl.ListFormat(locale.value).formatToParts(names).filter(part => part.type === 'literal').map(part => part.value)
+}
+function sharingLabel(login: string) {
+  const joiners = separators(login)
+  const names = props.rosters.get(login)?.partners.map((p,i) => (joiners[i-1] ?? '') + p.name)
+  return t('{a} is sharing chat with {b}', { a: primary(login), b: names?.join('') })
+}
+function primary(login: string) {
+  return props.title(login).replace('（' + login + '）', '')
+}
+let closing: number | undefined
+let pinned = false
+function dismiss() {
+  clearTimeout(closing)
+  pinned = false
+  host.value = ''
+}
+function show(login: string, event: Event, click = false) {
+  if (dragging.value) return
+  clearTimeout(closing)
+  if (click && pinned && login === host.value) return dismiss()
+  if (!click && pinned) return
+  pinned = click
+  hint.value = ''
+  host.value = login
+  positionRoster(event.currentTarget as HTMLElement)
+  if (click) nextTick(() => nav.value?.querySelector<HTMLButtonElement>('.shared-roster .identity')?.focus({preventScroll:true}))
+}
+function positionRoster(trigger = nav.value?.querySelector<HTMLElement>('.shared-trigger[aria-expanded=true]')) {
+  if (!trigger || !nav.value) return
+  const rect = trigger.parentElement!.getBoundingClientRect()
+  const bounds = nav.value.getBoundingClientRect()
+  anchor.value = Math.max(6, Math.min(rect.left - bounds.left, bounds.width - 220))
+}
+function keepOpen() { clearTimeout(closing) }
+function leave() {
+  clearTimeout(closing)
+  if (!pinned) closing = window.setTimeout(dismiss, 200)
+}
+watch([roster,dragging], () => { if (!roster.value || dragging.value) dismiss() })
+
 function row() {
   return nav.value!.querySelector<HTMLElement>('.tab-row')!
 }
 function edges() {
+  if (host.value) positionRoster()
   const strip = row()
   left.value = !expanded.value && strip.scrollLeft > 1
   right.value = !expanded.value && strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1
@@ -59,14 +109,22 @@ function label(login: string) {
   return name.toLowerCase() === login ? `${name}（${login}）` : name
 }
 function close() {
+  dismiss()
   expanded.value = false
   hint.value = ''
 }
 function toggle() {
+  dismiss()
   more.value?.focus()
   expanded.value = !expanded.value
 }
 function escape(event: KeyboardEvent) {
+  if (host.value) {
+    event.stopPropagation()
+    nav.value?.querySelector<HTMLButtonElement>('.shared-trigger[aria-expanded=true]')?.focus()
+    dismiss()
+    return
+  }
   if (!expanded.value) return
   event.stopPropagation()
   close()
@@ -93,6 +151,7 @@ onMounted(() => {
   document.addEventListener('focusin', outside)
 })
 onBeforeUnmount(() => {
+  clearTimeout(closing)
   observer.disconnect()
   document.removeEventListener('click', outside)
   document.removeEventListener('focusin', outside)
@@ -102,16 +161,25 @@ onBeforeUnmount(() => {
 <template>
   <nav ref="nav" class="chat-tabs" :class="{ sorting: dragging }" :aria-label="t('Chat tabs')" @keydown.esc="escape" @pointerdown.capture="resetClick" @click.capture="guardClick">
     <TransitionGroup tag="div" class="tab-row" :class="{ 'chat-grid': expanded, left, right }" name="tab" @scroll="edges" @wheel="wheel">
-      <button v-for="login in order" :key="login" class="avatar" :class="{ dragging: dragging === login }" @pointerdown="start($event, login)" @mousedown.prevent @dragstart.prevent type="button" :aria-label="label(login)" :aria-pressed="selected === login"
-        @mouseenter="hint = label(login)" @mouseleave="hint = ''" @focus="hint = label(login)" @blur="hint = ''" @click="choose(login)">
-        {{ title(login).slice(0, 1) }}
-        <img v-if="avatar(login)" :key="avatar(login)" :src="avatar(login)" alt="" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true">
-      </button>
+      <div v-for="login in order" :key="login" class="tab-pair" :class="{ dragging: dragging === login }" :style="{ '--session-color': rosters.get(login)?.color }">
+        <button class="avatar" :class="{ dragging: dragging === login }" @pointerdown="start($event, login)" @mousedown.prevent @dragstart.prevent type="button" :aria-label="label(login)" :aria-pressed="selected === login"
+          @mouseenter="hint = label(login)" @mouseleave="hint = ''" @focus="hint = label(login)" @blur="hint = ''" @click="choose(login)">
+          {{ title(login).slice(0, 1) }}
+          <img v-if="avatar(login)" :key="avatar(login)" :src="avatar(login)" alt="" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true">
+        </button>
+        <button v-if="rosters.has(login)" class="shared-trigger" type="button" :aria-label="sharingLabel(login)"
+          :aria-expanded="host === login" :aria-controls="host === login ? 'shared-roster' : undefined"
+          @mouseenter="show(login, $event)" @mouseleave="leave" @click="show(login, $event, true)">
+          <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/></svg></span>
+        </button>
+      </div>
     </TransitionGroup>
     <button v-if="overflow" ref="more" class="more-tabs" type="button" :aria-label="toggleLabel" :title="toggleLabel" :aria-expanded="expanded" @click="toggle">
       <component :is="expanded ? ChevronUp : ChevronDown" :size="17" aria-hidden="true"/>
     </button>
-    <span v-if="hint && !dragging" class="tab-hint" aria-hidden="true">{{ hint }}</span>
+    <SharedChatRoster v-if="roster" :name="primary(host)" :avatar="avatar(host)" :roster="roster" :style="{ left: anchor + 'px' }"
+      :label="sharingLabel(host)" :separators="separators(host)" :unavailable="unavailable" @mouseenter="keepOpen" @mouseleave="leave" @add="emit('add', $event)"/>
+    <span v-if="hint && !dragging && !host" class="tab-hint" aria-hidden="true">{{ hint }}</span>
   </nav>
 </template>
 
@@ -123,6 +191,13 @@ onBeforeUnmount(() => {
 .tab-row.right { --end: transparent; }
 .tab-row.left, .tab-row.right { mask-image: linear-gradient(90deg, var(--start, black), black 16px, black calc(100% - 16px), var(--end, black)); }
 .chat-grid { flex-wrap: wrap; max-height: min(188px, 40vh); overflow: hidden auto; }
+.tab-pair { display:grid; flex:none; width:44px; height:44px }
+.tab-pair > * { grid-area:1/1 }
+.shared-trigger { position:relative; z-index:1; place-self:end; display:grid; place-items:end center; width:25px; height:25px; padding:0; background:transparent; border:0; margin:0 -3px -3px 0 }
+.shared-trigger span { display:grid; place-items:center; width:18px; height:17px; border-radius:10px; background:var(--selected-surface); border:1px solid var(--session-color); color:var(--session-color) }
+.shared-trigger:is(:hover,[aria-expanded=true]) span { background:var(--accent); color:var(--accent-text) }
+.shared-trigger svg { width:12px; height:12px }
+.tab-row:has(.shared-trigger) { padding:0 3px 3px 0; margin:0 -3px -3px 0 }
 .avatar { padding: 0; border: 0; width: 44px; height: 44px; }
 .avatar { touch-action: none; user-select: none; cursor: grab; }
 .avatar img { inset: 3px; width: 38px; height: 38px; border-radius: 50%; }

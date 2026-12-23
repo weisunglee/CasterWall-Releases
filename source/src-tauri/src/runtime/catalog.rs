@@ -13,10 +13,10 @@ use std::{
 };
 
 const INDEX: &str =
-    "https://raw.githubusercontent.com/weisunglee/CasterWall-Releases/main/plugins.json";
+    "https://raw.githubusercontent.com/weisunglee/CasterWall-Plugins/main/plugins-v2.json";
 const LIMIT: u64 = 256 << 10;
 
-pub(crate) const SEQUENCE_FILE: &str = "plugin-catalog-sequence.json";
+pub(crate) const SEQUENCE_FILE: &str = "plugin-catalog-v2-sequence.json";
 const MAX_AGE: i64 = 90 * 24 * 60 * 60;
 
 fn fresh(issued: i64, now: i64) -> bool {
@@ -116,16 +116,12 @@ impl Failure {
 type Result<T> = std::result::Result<T, Failure>;
 
 impl Offer {
-    fn valid(&self) -> bool {
+    fn valid(&self, base: &str) -> bool {
         let name = format!("{}-{}", self.id, self.version);
         package::identifier(&self.id)
             && package::version(&self.version)
             && package::version(&self.requires)
-            && self.url
-                == format!(
-                    "{}/download/plugin-{name}/{name}.cwplugin",
-                    crate::updates::RELEASES
-                )
+            && self.url == format!("{base}/download/plugin-{name}/{name}.cwplugin")
             && (1..=package::PACKAGE_LIMIT).contains(&self.size)
             && self.sha256.len() == 64
             && self
@@ -157,7 +153,7 @@ impl Offer {
     }
 
     pub(super) async fn download(self) -> Result<Package> {
-        let client = crate::updates::client().map_err(|_| Failure::Network)?;
+        let client = crate::updates::download_client(true).map_err(|_| Failure::Network)?;
         let bytes = fetch(&client, &self.url, self.size, 120).await?;
         tokio::task::spawn_blocking(move || self.verify(&bytes))
             .await
@@ -166,11 +162,18 @@ impl Offer {
 }
 
 fn parse(bytes: &[u8]) -> Result<Index> {
+    parse_for(bytes, crate::updates::PLUGIN_RELEASES)
+}
+
+fn parse_for(bytes: &[u8], base: &str) -> Result<Index> {
     let index: Index = serde_json::from_slice(bytes).map_err(|_| Failure::Index)?;
     let mut ids = BTreeSet::new();
     if index.schema != 1
         || index.sequence == 0
-        || !index.plugins.iter().all(|p| p.valid() && ids.insert(&p.id))
+        || !index
+            .plugins
+            .iter()
+            .all(|p| p.valid(base) && ids.insert(&p.id))
     {
         return Err(Failure::Index);
     }
@@ -191,17 +194,22 @@ fn embedded_key() -> Result<PublicKey> {
     PublicKey::decode(&decode(key.as_bytes())?).map_err(|_| Failure::Signature)
 }
 
-fn authenticate(bytes: &[u8], signature: &[u8], public: &PublicKey) -> Result<()> {
+const CATALOG: &str = "plugins-v2.json";
+
+fn context(comment: &str, file: &str) -> bool {
+    comment
+        .split('\t')
+        .filter_map(|part| part.strip_prefix("file:"))
+        .eq([file])
+}
+
+fn authenticate(bytes: &[u8], signature: &[u8], public: &PublicKey, file: &str) -> Result<()> {
     let signed =
         Signature::decode(&decode(signature.trim_ascii())?).map_err(|_| Failure::Signature)?;
     public
         .verify(bytes, &signed, false)
         .map_err(|_| Failure::Signature)?;
-    if !signed
-        .trusted_comment()
-        .split('\t')
-        .any(|part| part == "file:plugins.json")
-    {
+    if !context(signed.trusted_comment(), file) {
         return Err(Failure::Signature);
     }
     Ok(())
@@ -211,7 +219,7 @@ fn verified(bytes: &[u8], signature: &[u8]) -> Result<Index> {
     if bytes.len() as u64 > LIMIT || signature.len() > 4096 {
         return Err(Failure::Index);
     }
-    authenticate(bytes, signature, &embedded_key()?)?;
+    authenticate(bytes, signature, &embedded_key()?, CATALOG)?;
     parse(bytes)
 }
 
@@ -423,7 +431,12 @@ pub(super) fn check(bridge: &Bridge, runtime: &'static Runtime) {
     let floor = state.sequence;
     let ui = bridge.clone();
     tauri::async_runtime::spawn(async move {
-        let result = match crate::updates::client() {
+        let result = match reqwest::Client::builder()
+            .https_only(true)
+            .user_agent("CasterWall")
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        {
             Ok(client) => read(&client, INDEX).await,
             Err(_) => Err(Failure::Network),
         };

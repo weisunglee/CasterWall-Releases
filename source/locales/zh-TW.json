@@ -1,4 +1,9 @@
 {
+  "{a} is sharing chat with {b}": "{a} 正在與 {b} 共享聊天室",
+  " and ": "、",
+  "Already on the wall": "已在直播牆",
+  "Add stream to wall": "加入直播牆",
+  "Live status unavailable": "無法取得直播狀態",
   "Setup": "設定步驟",
   "Could not open the plugin help link.": "無法開啟外掛說明連結。",
   "Review plugin update": "確認更新外掛",
@@ -135,6 +140,7 @@
   "Developer mode": "開發者模式",
   "About CasterWall": "關於 CasterWall",
   "GitHub source · Opens in the system browser": "GitHub 原始碼 · 以系統預設瀏覽器開啟",
+  "Official website": "官方網站",
   "Official website · Opens in the system browser": "官方網站 · 以系統預設瀏覽器開啟",
   "Sponsor": "贊助",
   "Sponsor CasterWall · Opens in the system browser": "贊助 CasterWall · 以系統預設瀏覽器開啟",

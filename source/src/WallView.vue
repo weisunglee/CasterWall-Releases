@@ -15,6 +15,7 @@ import { zoomed } from './playback'
 import { onceStatus } from './notifications'
 import { preferences } from './chatPreferences'
 import ChatTabs from './ChatTabs.vue'
+import { useSharedChat } from './sharedChat'
 import GuestChat from './GuestChat.vue'
 import LiveChat from './LiveChat.vue'
 import type ProfileCards from './ProfileCards.vue'
@@ -242,6 +243,7 @@ const chat = useChatTabs(guest, {
 }, kind => kind === 'unavailable' ? t('Open detached chats from the installed CasterWall app.')
   : kind === 'opening' ? t('Opening detached chat…') : t('The detached chat did not respond. Try again.'))
 const { tabs, chatLogin, popoutTimers, popoutError } = chat
+const rosters = useSharedChat(() => tabs.value, () => visibleLogins.value)
 const chatHidden = ref(initial.chatHidden)
 const chatToggleLabel = computed(() => chatHidden.value ? t('Show chat') : t('Hide chat'))
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
@@ -699,8 +701,8 @@ function receiveMoveClear(event: Event) {
   const { slot, login } = (event as CustomEvent<{slot:number;login:string}>).detail
   afterWrite({slot, login})
 }
-function addDockedChannel(login: string) {
-  if (!running.value && !visibleLogins.value.includes(login)) choose(login)
+function addDockedChannel(login: string, followChat = true) {
+  if (!running.value && !visibleLogins.value.includes(login)) choose(login, followChat)
 }
 function receiveChatAdd(event: Event) {
   const login = (event as CustomEvent<unknown>).detail
@@ -1286,7 +1288,7 @@ const canRenameWall = () => !!window.casterRenameWall
 </div>
 <p v-else-if="!supportedSource">{{ t('Open the viewing page from the CasterWall app.') }}</p>
   <aside v-if="chatLogin" id="chat-pane" class="chat-pane" :inert="chatHidden || (!!zoomed && !zoomChat)" aria-labelledby="chat-heading" @keydown.esc.stop="closeChat()">
-    <ChatTabs v-model="chatLogin" @choose="focusChatStream" :tabs="tabs" @reorder="tabs = $event" :title="channelTitle" :avatar="channelAvatar"/>
+    <ChatTabs v-model="chatLogin" @choose="focusChatStream" :tabs="tabs" :rosters="rosters" :unavailable="running || !ready" @add="addDockedChannel($event, false)" @reorder="tabs = $event" :title="channelTitle" :avatar="channelAvatar"/>
     <div class="chat-heading">
       <ChatChannelAvatar :name="channelTitle(chatLogin)" :avatar="channelAvatar(chatLogin)" :present="visibleLogins.includes(chatLogin)" :patrol="running" :unavailable="!ready" @add="addDockedChannel(chatLogin)"/>
       <div class="chat-title"><h2 id="chat-heading" tabindex="0" :title="channelTitle(chatLogin)">{{ channelTitle(chatLogin) }}</h2><span aria-hidden="true">{{ channelTitle(chatLogin) }}</span></div>

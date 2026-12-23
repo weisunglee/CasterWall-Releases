@@ -8,7 +8,7 @@ CasterWall 是一款桌面程式，讓你在同一面直播牆上同時看很多
 
 CasterWall 與 Twitch 無關，也未獲 Twitch 背書。
 
-[原始碼](source/) | [GPL-3.0-only 授權條款](LICENSE) | [外掛](https://github.com/weisunglee/CasterWall-Plugins)
+[原始碼](source/) | [GPL-3.0-only 授權條款](LICENSE) | [外掛下載](https://github.com/weisunglee/CasterWall-Plugins/releases) | [外掛原始碼](https://github.com/weisunglee/CasterWall-Plugins)
 
 ## 下載
 
@@ -34,9 +34,9 @@ CasterWall 會從這個儲存庫自動檢查更新。啟動時和之後每 30 �
 
 ## 外掛
 
-額外功能以外掛提供。官方外掛可以在程式的「設定 → 外掛」安裝和更新，也可以到[外掛頁面](https://casterwall.hannya.studio/plugins)下載。
+使用 CasterWall 0.7.2 以上版本時，可在「設定 → 外掛」安裝和更新外掛。0.7.2 發布當天會停用 0.7.0 與 0.7.1 的舊目錄。請升級主程式或從[外掛頁面](https://casterwall.hannya.studio/plugins)下載相容檔案。
 
-每個外掛各自發布，標籤格式是 `plugin-<id>-<版本>`。
+每個 `.cwplugin` 檔都放在 [CasterWall-Plugins](https://github.com/weisunglee/CasterWall-Plugins/releases) 各自的 `plugin-<id>-<版本>` 標籤下。
 
 ## 網站
 

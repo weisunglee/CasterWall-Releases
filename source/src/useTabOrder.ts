@@ -16,7 +16,7 @@ export function useTabOrder(tabs: () => string[], commit: (order: string[]) => v
 
   function start(event: PointerEvent, login: string) {
     if (!event.isPrimary || event.button !== 0 || cancel || tabs().length < 2) return
-    const button = event.currentTarget as HTMLElement
+    const button = (event.currentTarget as HTMLElement).parentElement!
     const origin = button.getBoundingClientRect()
     const group = button.parentElement!
     const vertical = group.classList.contains('chat-grid')

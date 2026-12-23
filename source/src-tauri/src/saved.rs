@@ -85,7 +85,7 @@ const fn plain(
 }
 
 #[rustfmt::skip]
-pub const FILES: [Saved; 33] = {
+pub const FILES: [Saved; 34] = {
     use Home::{Cache, Data, Default, Shared};
     use Kind::{Family, File, Folder};
     use Move::{Carried, Recognized, Reserved};
@@ -111,6 +111,7 @@ pub const FILES: [Saved; 33] = {
         plain(crate::eventsub::SESSION_FILE, File, Some(SMALL), Default, Reserved, false, true),
         plain("account.lock", File, None, Default, Reserved, false, true),
         plain(crate::updates::DISMISSED_FILE, File, Some(SMALL), Default, Reserved, false, true),
+        plain("plugin-catalog-sequence.json", File, Some(SMALL), Default, Reserved, false, true),
         plain(runtime::SEQUENCE_FILE, File, Some(SMALL), Default, Reserved, false, true),
         plain("logout-pending", File, None, Default, Reserved, false, true),
         plain(runtime::STATE, File, Some(SMALL), Default, Reserved, false, true),

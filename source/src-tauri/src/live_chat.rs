@@ -21,6 +21,7 @@ pub(crate) mod commands;
 pub(crate) mod delivery;
 pub(crate) mod notices;
 mod pins;
+mod shared;
 pub(crate) mod viewer_pins;
 
 const COMMUNITY_PROFILE_LIMIT: usize = 4096;
@@ -507,6 +508,9 @@ impl CommunityProfiles {
 #[derive(Default, Serialize)]
 pub struct Room {
     #[serde(skip)]
+    pub(crate) shared_state: shared::State,
+    pub(crate) shared_chat: Option<shared::Roster>,
+    #[serde(skip)]
     pub(crate) community_profiles: CommunityProfiles,
     #[serde(skip)]
     pub(crate) archive: Option<(crate::archive::Archive, u64, String)>,
@@ -578,6 +582,7 @@ pub struct Chat {
     paused: HashSet<String>,
     raid: Arc<Mutex<Option<commands::Raid>>>,
     badges: BadgeCache,
+    shared_limit: Arc<shared::RateLimit>,
     cheermotes: crate::twitch::CheermoteCache,
     catalogs: Arc<crate::chat_media::Catalogs>,
     rooms: HashMap<String, (String, Arc<Mutex<Room>>, AbortHandle)>,
@@ -777,6 +782,7 @@ impl Chat {
         if let Some((_, room, _)) = self.rooms.get(&login) {
             let state = room.lock().unwrap();
             if state.phase != "permission" {
+                state.shared_state.refresh();
                 ui.chat_state(&login, &state);
                 return;
             }
@@ -920,6 +926,7 @@ impl Chat {
         let channel = broadcaster.clone();
         let ui = ui.clone();
         let badge_cache = self.badges.clone();
+        let shared_limit = self.shared_limit.clone();
         let cheer_cache = self.cheermotes.clone();
 
         let catalogs = self.catalogs.clone();
@@ -1024,6 +1031,7 @@ impl Chat {
             tokio::join!(
                 assets,
                 publish,
+                shared::monitor(&api, &ui, &label, &channel, &sink, &shared_limit),
                 delivery::settings(&api, &ui, &label, &channel, &sink),
                 pins::poll(&api, &ui, &label, &channel, &sink)
             );
@@ -1392,6 +1400,12 @@ impl Room {
         };
         if !self.receive_change(broadcaster, event, timestamp) {
             return false;
+        }
+        if payload["subscription"]["type"] == "channel.chat.message" {
+            if let Some(source) = payload["event"]["source_broadcaster_user_id"].as_str() {
+                self.shared_state
+                    .observe(broadcaster, source, self.shared_chat.as_ref());
+            }
         }
         if let Some((badges, subscription)) = own_badges {
             self.own_subscription = subscription;

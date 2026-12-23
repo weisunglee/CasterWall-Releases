@@ -192,21 +192,40 @@ fn confirm(
     }
 }
 
-fn allowed_redirect(url: &Url) -> bool {
+pub(crate) const PLUGIN_RELEASES: &str =
+    "https://github.com/weisunglee/CasterWall-Plugins/releases";
+
+fn allowed_redirect(url: &Url, plugins: bool) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none()
-        && (url.host_str() == Some("release-assets.githubusercontent.com")
-            || url.as_str().starts_with(&format!("{RELEASES}/download/")))
+        && if plugins {
+            url.host_str() == Some("release-assets.githubusercontent.com")
+                && url.fragment().is_none()
+                && url
+                    .path()
+                    .strip_prefix("/github-production-release-asset/1507969698/")
+                    .is_some_and(|asset| {
+                        !asset.is_empty()
+                            && asset.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+                    })
+        } else {
+            url.host_str() == Some("release-assets.githubusercontent.com")
+                || url.as_str().starts_with(&format!("{RELEASES}/download/"))
+        }
 }
 
 pub(crate) fn client() -> Result<Client> {
+    download_client(false)
+}
+
+pub(crate) fn download_client(plugins: bool) -> Result<Client> {
     Client::builder()
         .https_only(true)
         .user_agent("CasterWall")
-        .redirect(Policy::custom(|attempt| {
-            if attempt.previous().len() < 5 && allowed_redirect(attempt.url()) {
+        .redirect(Policy::custom(move |attempt| {
+            if attempt.previous().len() < 5 && allowed_redirect(attempt.url(), plugins) {
                 attempt.follow()
             } else {
                 attempt.error("invalid update redirect")
