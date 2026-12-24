@@ -616,14 +616,14 @@ fn restore(
     let mut player = incoming.playback.merge(player);
     super::appearance::migrate(&mut player, &incoming.chat);
     let mut changes = vec![
-        Change::prepare(dir.join(WALL), &incoming.wall)?,
+        Change::prepare(dir.join(WALL), &incoming.wall.compatible())?,
         Change::prepare(dir.join(CHAT), &incoming.chat)?,
         Change::prepare(dir.join(CHANNEL_GROUPS), &current.groups)?,
         Change::prepare(dir.join(WINDOWS), &current.windows)?,
         Change::prepare(dir.join(WALL_WINDOWS), &current.wall_windows)?,
     ];
     if let Some(walls) = &incoming.walls {
-        changes.push(Change::prepare(dir.join(WALLS), walls)?);
+        changes.push(Change::prepare(dir.join(WALLS), &walls.compatible())?);
     }
     changes.push(Change::prepare(dir.join(PLAYER), &player)?);
     if !incoming.plugins.is_empty() {

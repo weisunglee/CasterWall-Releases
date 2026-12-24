@@ -30,7 +30,7 @@ enum Part {
     Account,
 }
 
-const PARTS: [Part; 22] = [
+const PARTS: [Part; 23] = [
     Part::Pin,
     Part::Sources,
     Part::Post(
@@ -105,6 +105,12 @@ const PARTS: [Part; 22] = [
         "casterAudioFocus",
         "(audio_focus)",
         "audio_focus",
+        From::Both,
+    ),
+    Part::Post(
+        "casterStreamRemoved",
+        "(login,owner,id)",
+        "live_chat:{action:'streamremoved',login,owner,id}",
         From::Both,
     ),
     Part::LiveChat,

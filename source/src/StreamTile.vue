@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSaved } from './useSaved'
+import LargerSlotIcon from './LargerSlotIcon.vue'
 import WindowPin from './WindowPin.vue'
 import { locale, t } from './i18n'
 import type { TileAudio } from './wall'
@@ -30,11 +31,11 @@ import { playerAvailable, playerPreferences, masterMuted, masterVolume, switchin
 
 const { saved, showSaved } = useSaved()
 const props = defineProps<{
-  linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
+  canEnlargePartially?: boolean; larger?: boolean; linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
 const counts = new Intl.NumberFormat(locale.value)
 const windowCanMove = () => !!window.casterMoveSlot
 const lockLabel = computed(() => props.locked ? t('Unlock channel') : t('Lock channel'))
-const emit = defineEmits<{toggleLock: []; menuChange: []; select: []; toggleFocusAudio: []; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
+const emit = defineEmits<{toggleLarger: []; toggleLock: []; menuChange: []; select: []; toggleFocusAudio: []; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
 const tile = ref<HTMLElement>()
 const menuButton = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
@@ -94,6 +95,16 @@ function closeMenu() {
   menu.value?.hidePopover?.()
   menuOpen.value = false
   menuButton.value?.focus({ preventScroll: true })
+}
+async function toggleLarger() {
+  const restoreFocus = tile.value?.contains(document.activeElement)
+  if (menuOpen.value) closeMenu()
+  emit('toggleLarger')
+  if (!restoreFocus) return
+  await nextTick()
+  const direct = tile.value?.querySelector<HTMLButtonElement>(':is(.tile-heading, .tile-bar) .larger-action')
+  const target = direct?.offsetWidth ? direct : menuButton.value
+  target?.focus({preventScroll:true})
 }
 function toggleZoom() {
   if (!props.focused && !zoom.value) return
@@ -347,6 +358,8 @@ function submit() {
       />
       <button class="tile-action" type="submit" :aria-label="editing ? t('Save URL') : t('Load URL')" :title="t('Save URL (Enter)')"><Check :size="16"/></button>
       <button v-if="editing" type="button" class="tile-action" :aria-label="t('Cancel editing')" @click="finishEdit">×</button>
+      <button v-if="canEnlargePartially && !editing" class="tile-action larger-action" type="button" :aria-pressed="larger"
+        :aria-label="t('Larger slot')" :title="t('Larger slot')" @click="toggleLarger"><LargerSlotIcon/></button>
     </form>
     <div v-else-if="channel" class="tile-heading">
       <button v-if="!patrol && !locked" class="tile-drag" type="button" :draggable="!!windowCanMove()" @dragstart="emit('nativeMove',$event)" :title="t('Drag the stream to another slot')" :aria-label="t('Drag the stream to another slot')" @pointerdown="drag">⠿</button>
@@ -355,7 +368,9 @@ function submit() {
         <span v-if="viewers != null" class="audience"><i></i><span>{{ counts.format(viewers) }}</span></span>
         <component v-for="(count, index) in extraCounts" :key="index" :is="count.component" v-bind="count.props"/>
       </span>
-      <button ref="menuButton" class="tile-action" :aria-label="t('Stream actions')" :title="t('More stream actions')" :aria-expanded="menuOpen" @click="menuOpen ? closeMenu() : openMenu()"><Check v-if="copied || saved === channel" class="compact-feedback" :aria-label="copied ? t('URL copied') : t('Saved')" :size="16"/><Ellipsis :size="16"/></button>
+      <button ref="menuButton" class="tile-action" :class="{'larger-menu-trigger': larger && canEnlargePartially}" :aria-label="t('Stream actions')" :title="t('More stream actions')" :aria-expanded="menuOpen" @click="menuOpen ? closeMenu() : openMenu()"><Check v-if="copied || saved === channel" class="compact-feedback" :aria-label="copied ? t('URL copied') : t('Saved')" :size="16"/><Ellipsis :size="16"/></button>
+      <button v-if="canEnlargePartially" class="tile-action larger-action" type="button" :aria-pressed="larger"
+        :aria-label="t('Larger slot')" :title="t('Larger slot')" @click="toggleLarger"><LargerSlotIcon/></button>
       <button class="tile-action chat-trigger" type="button" :aria-expanded="chatOpen"
         :aria-label="t('Open {a} chat', { a: channel })" :title="t('Open {a} chat', { a: channel })" @click="openChat"><MessageCircle :size="16" aria-hidden="true"/></button>
       <button v-for="action in actions" :key="action.name" type="button" class="tile-action" :class="action.name" :aria-pressed="action.pressed"
@@ -375,6 +390,7 @@ function submit() {
     <div v-else></div>
     <div v-if="menuOpen" ref="menu" :popover="typeof menuButton?.showPopover === 'function' ? 'manual' : undefined" class="tile-menu" :aria-label="t('Stream actions')">
       <button :disabled="!focused" type="button" @click="toggleZoom"><component :is="zoom ? Minimize : Maximize" :size="16"/>{{ zoomLabel }}</button>
+      <button v-if="canEnlargePartially" class="larger-action" type="button" :aria-pressed="larger" @click="toggleLarger"><LargerSlotIcon/>{{ t('Larger slot') }}</button>
       <button type="button" @click="closeMenu(); openChat()"><MessageCircle :size="16"/>{{ t('Chat') }}</button>
       <button v-for="action in actions" :key="action.name" type="button" :aria-pressed="action.pressed" @click="closeMenu(); action.run()"><component :is="action.icon" :size="16"/>{{ action.label }}</button>
       <button v-if="!patrol" class="lock-action" type="button" :aria-pressed="locked" @click="closeMenu(); emit('menuChange'); emit('toggleLock')"><component :is="locked ? Lock : LockOpen" :size="16"/>{{ lockLabel }}</button>

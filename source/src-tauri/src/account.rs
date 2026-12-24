@@ -4,6 +4,7 @@ mod chats;
 pub(crate) mod messages;
 mod registry;
 mod script;
+mod star_reminder;
 mod walls;
 use crate::app_log::Level;
 use crate::{
@@ -82,6 +83,10 @@ enum Command {
     Settings,
     Wall,
     Sync,
+    StarReminderUse,
+    StarReminderClose,
+    StarReminderOpen,
+    StarReminderDisable,
     CheckUpdate,
     InstallUpdate,
     LiveAlertEmitted,
@@ -366,6 +371,16 @@ pub(crate) fn initialize_player(dir: &std::path::Path, existing: bool) -> std::i
         }
         Err(error) => Err(error),
     }
+}
+
+fn save_player(
+    dir: &std::path::Path,
+    next: &mut PlayerPreferences,
+) -> (PlayerPreferences, std::io::Result<()>) {
+    let before = read_player(dir);
+    star_reminder::preserve(&before, next);
+    let result = crate::settings::write(&dir.join(crate::settings::PLAYER), next);
+    (before, result)
 }
 
 fn read_player(dir: &std::path::Path) -> PlayerPreferences {
@@ -1559,6 +1574,7 @@ impl Bridge {
             | Link { login, .. }
             | Clips { login, .. }
             | Return { login }
+            | StreamRemoved { login, .. }
             | WallChannel { login, .. }
             | Mounted { login }
             | Draft { login, .. }
@@ -1749,6 +1765,9 @@ impl Bridge {
                     });
                 }
                 return true;
+            }
+            if matches!(request.live_chat, StreamRemoved { .. }) {
+                return self.stream_removed(wall, channel, &request.live_chat);
             }
             if let WallChannel { login, add } = request.live_chat {
                 if channel.is_none() {
@@ -2245,6 +2264,13 @@ impl Bridge {
             }
             return;
         }
+        use star_reminder::Action;
+        match value["command"].as_str() {
+            Some("starreminderread") => return self.star_reminder(Action::Read),
+            Some("starreminderenable") => return self.star_reminder(Action::Enable(true)),
+            Some("starreminderdisable") => return self.star_reminder(Action::Enable(false)),
+            _ => {}
+        }
         if value["command"] == "deletewhispers" {
             let ui = self.clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -2520,7 +2546,7 @@ impl Bridge {
         }
 
         if name == Name::PlayerPreferences {
-            if let Ok(player) = serde_json::from_str::<Player>(body) {
+            if let Ok(mut player) = serde_json::from_str::<Player>(body) {
                 if player.key == self.key
                     && player
                         .player_preferences
@@ -2531,9 +2557,7 @@ impl Bridge {
                     let Some(dir) = self.writable_dir() else {
                         return;
                     };
-                    let file = dir.join(crate::settings::PLAYER);
-                    let before = read_player(&dir);
-                    let written = crate::settings::write(&file, &player.player_preferences);
+                    let (before, written) = save_player(&dir, &mut player.player_preferences);
                     drop(dir);
                     if written.is_err() {
                         self.diagnostic("settings", "player_write_failed");
@@ -2682,6 +2706,12 @@ impl Bridge {
             match cmd {
                 Command::Settings => self.open_settings(false),
                 Command::Wall => self.open_wall(),
+                Command::StarReminderUse => self.star_reminder(star_reminder::Action::Use),
+                Command::StarReminderClose => self.star_reminder(star_reminder::Action::Close),
+                Command::StarReminderOpen => self.star_reminder(star_reminder::Action::Open),
+                Command::StarReminderDisable => {
+                    self.star_reminder(star_reminder::Action::Enable(false))
+                }
                 Command::CheckUpdate => self.updates.check(self.clone(), self.app.clone()),
                 Command::InstallUpdate => self.updates.install(self.clone(), self.app.clone()),
                 Command::LiveAlertEmitted => self.live_alert_diagnostic(Level::Info, "emitted"),
@@ -3898,6 +3928,7 @@ async fn run(
             }
         }
         ui.logout_requested.store(true, Ordering::Release);
+        api.forget_rotation();
         crate::runtime::social::reset();
         drop(clip_lookup);
         ui.archive.revoke();

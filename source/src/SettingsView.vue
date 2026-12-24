@@ -11,6 +11,8 @@ import { Download } from 'pulsoicon-vue/icons/download'
 import { Folder } from 'pulsoicon-vue/icons/folder'
 import { Activity } from 'pulsoicon-vue/icons/activity'
 import { BrandGithub } from 'pulsoicon-vue/icons/brand-github'
+import { Star } from 'pulsoicon-vue/icons/star'
+import { setStarReminder, starReminderEnabled, useStarReminder } from './starReminder'
 import { Globe } from 'pulsoicon-vue/icons/globe'
 import { Heart } from 'pulsoicon-vue/icons/heart'
 import { Info } from 'pulsoicon-vue/icons/info'
@@ -25,6 +27,7 @@ import PluginManager from './PluginManager.vue'
 import { playerAvailable, playerPreferences, savePlayerPreferences } from './player'
 import { locale, msg, t } from './i18n'
 
+useStarReminder('settings')
 const version = __APP_VERSION__
 const followKeywords = msg('follow selected slot in chat open chat automatically click slot select slot')
 const general = { title:msg('General'), icon:Monitor, keywords:msg('language followed raid auto follow ask before following do not follow refresh channels live notifications notification sound player experimental built-in player small slots official embed quality') }
@@ -309,6 +312,11 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
               <BrandGithub :size="18" aria-hidden="true"/>
               <span>GitHub</span>
             </button>
+            <label v-if="starReminderEnabled !== undefined" class="about-star-reminder" :title="t('GitHub star reminder')">
+              <Star :size="16" aria-hidden="true"/>
+              <input type="checkbox" role="switch" :aria-label="t('GitHub star reminder')" :checked="starReminderEnabled"
+                @click.prevent="setStarReminder(!starReminderEnabled)">
+            </label>
           </div>
           <div class="row about-link-row">
             <button type="button" class="about-link" :aria-label="t('Official website · Opens in the system browser')" :title="t('Official website · Opens in the system browser')" @click="command('openofficialwebsite')">
@@ -365,6 +373,11 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
 .preferences .options .about-link { display:flex; align-items:center; width:100%; min-height:inherit; gap:8px; padding:0; border:0; background:transparent; color:inherit; font-size:inherit; text-align:start; }
 .preferences .options .about-link:hover { background:var(--control-hover); color:var(--accent); }
 .preferences .about-link svg { flex:none; color:var(--accent); }
+.preferences .about-link-row:has(.about-star-reminder) { gap:12px; }
+.preferences .about-link-row:has(.about-star-reminder) .about-link { width:auto; }
+.preferences .about-star-reminder { display:flex; align-items:center; gap:6px; min-height:32px; color:var(--muted); cursor:pointer; }
+.preferences .about-star-reminder svg { fill:currentColor; stroke:currentColor; }
+.preferences .about-star-reminder:has(input:checked) svg { color:var(--accent); }
 .preferences .about-link-address { margin-inline-start:auto; color:var(--muted); text-align:end; overflow-wrap:anywhere; }
 .preferences button:disabled, .preferences input:disabled { opacity:.5; cursor:default; }
 .preferences input[type=checkbox] { appearance:none; width:34px; height:20px; border:0; border-radius:12px; padding:3px; background:var(--switch-off-surface); margin:0; cursor:pointer; }

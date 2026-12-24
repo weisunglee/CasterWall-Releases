@@ -125,7 +125,7 @@ fn lock(base: &Path, launch: &Launch) -> Result<File, StartupError> {
         .write(true)
         .open(path)?;
     let timeout = match launch {
-        Launch::Normal => Duration::ZERO,
+        Launch::Normal => Duration::from_millis(1500),
         Launch::PluginRestart => Duration::from_secs(5),
         Launch::Relocate(_) => Duration::from_secs(30),
     };
@@ -625,7 +625,10 @@ fn leftover(name: &std::ffi::OsStr) -> bool {
         })
 }
 
-fn sweep(dir: &Path) {
+pub(crate) fn sweep(dir: &Path) {
+    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -650,6 +653,7 @@ pub fn startup(base: &Path, system: &Path, launch: Launch) -> Result<Paths, Star
     )?;
     for dir in BTreeSet::from([base, paths.root.as_path(), paths.shared.as_path()]) {
         sweep(dir);
+        sweep(&dir.join(crate::wall::LARGER_SLOTS_FOLDER));
     }
     if let Launch::Relocate(request) = launch {
         let plan: Plan = serde_json::from_str(&request).map_err(|_| StartupError::DataFolder)?;

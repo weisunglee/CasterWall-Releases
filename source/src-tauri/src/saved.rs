@@ -85,13 +85,14 @@ const fn plain(
 }
 
 #[rustfmt::skip]
-pub const FILES: [Saved; 34] = {
+pub const FILES: [Saved; 35] = {
     use Home::{Cache, Data, Default, Shared};
     use Kind::{Family, File, Folder};
     use Move::{Carried, Recognized, Reserved};
     [
         data(settings::WALL, LARGE, owned::wall, false, Some(LARGE), true),
         data(settings::WALLS, LARGE, owned::walls, false, Some(LARGE), true),
+        plain("larger-slots", Folder, None, Data, Carried, true, true),
         data(settings::WALL_SWAP, LARGE * 2, crate::wall::owns_swap, false, None, true),
         data(settings::OPEN_WALLS, SMALL, owned::open_walls, false, None, true),
         data(settings::WALL_WINDOWS, SMALL, owned::wall_windows, true, Some(SMALL), true),

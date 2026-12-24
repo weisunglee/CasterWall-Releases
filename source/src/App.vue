@@ -19,6 +19,8 @@ function openWhispers() {
   notifications.value?.close(false)
 }
 import WallToast from './WallToast.vue'
+import StarReminder from './StarReminder.vue'
+import { showStarReminder, useStarReminder } from './starReminder'
 import { useNotifications, type Notice } from './notifications'
 const { history, unread, toast, notify, remove, clear, clearPersonal, readAll } = useNotifications()
 import UpdateDialog from './UpdateDialog.vue'
@@ -47,6 +49,7 @@ const canOpenWall = ref(!!window.casterAccount)
 function openWall() { window.casterAccount?.('wall') }
 function receiveBridge() { canOpenWall.value = !!window.casterAccount }
 const detachedLogin = new URLSearchParams(location.search).get("chat")
+if (detachedLogin === null) useStarReminder('main')
 function reviewUpdate() { updates.value?.open() }
 function settingsError() { notify(t('Could not open Settings. Try again.')) }
 function wallNotice(event: Event) {
@@ -202,7 +205,10 @@ onBeforeUnmount(() => {
         <WallToast v-if="toast && !immersive" :key="toast.id" :item="toast" @close="toast = undefined" @select="selectNotice(toast)"/>
       </template>
     </WallView>
-    <UpdateDialog ref="updates" :immersive="immersive" />
+    <div class="app-notice-stack">
+      <StarReminder v-if="showStarReminder && !immersive && !updates?.confirming && (!toast || toast.status === 'update')"/>
+      <UpdateDialog ref="updates" :immersive="immersive" />
+    </div>
   </main>
   <ProfileCards v-if="!wall?.guest" :key="wall?.chatLogin ?? ''" ref="profileCards" :open-whisper="(login, recipient) => (detachedLogin ? detachedChat?.openWhisper(login, recipient) : wall?.openWhisper(login, recipient)) ?? false"
     :whisper-blocked="(detachedLogin ? detachedChat?.whisperBlocked : wall?.whisperBlocked) ?? false" />

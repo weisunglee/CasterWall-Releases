@@ -17,6 +17,7 @@ fn failed() -> &'static str {
 type Maker = Box<dyn Fn(&str) -> Option<Entry> + Send + Sync>;
 
 pub struct Vault {
+    account: Mutex<()>,
     entry: Entry,
     pending: PathBuf,
     maker: Maker,
@@ -24,10 +25,12 @@ pub struct Vault {
 }
 
 impl Vault {
+
     pub fn open(dir: &Path, service: &str) -> Result<Self, &'static str> {
         let entry = Entry::new(service, "twitch-account").map_err(|_| failed())?;
         let service = service.to_owned();
         Ok(Self {
+            account: Default::default(),
             entry,
             pending: dir.join("logout-pending"),
             maker: Box::new(move |name| Entry::new(&service, name).ok()),
@@ -50,6 +53,39 @@ impl Vault {
     }
 
     pub fn save(&self, session: &Session) -> Result<(), &'static str> {
+        let _account = self.account.lock().unwrap();
+        if self.pending.try_exists().map_err(|_| failed())? {
+            return Err(failed());
+        }
+        self.write_session(session)
+    }
+
+    pub(crate) fn rotate(
+        &self,
+        previous: &Session,
+        replacement: &Session,
+    ) -> Result<bool, &'static str> {
+        let _account = self.account.lock().unwrap();
+        if self.pending.try_exists().map_err(|_| failed())? {
+            return Ok(false);
+        }
+        let bytes = match self.entry.get_secret() {
+            Ok(bytes) => bytes,
+            Err(Error::NoEntry) => return Ok(false),
+            Err(_) => return Err(failed()),
+        };
+        let current: Session = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+        if current.same_grant(replacement) {
+            return Ok(true);
+        }
+        if !current.same_grant(previous) {
+            return Ok(false);
+        }
+        self.write_session(replacement)?;
+        Ok(true)
+    }
+
+    fn write_session(&self, session: &Session) -> Result<(), &'static str> {
         self.entry
             .set_secret(&serde_json::to_vec(session).map_err(|_| failed())?)
             .map_err(|_| failed())
@@ -114,6 +150,7 @@ impl Vault {
         for id in crate::runtime::credentialed() {
             self.clear_extension(&id)?;
         }
+        let _account = self.account.lock().unwrap();
         match self.entry.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => {}
             Err(_) => return Err(failed()),

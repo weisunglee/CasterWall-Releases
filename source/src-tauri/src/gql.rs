@@ -26,6 +26,26 @@ pub enum Fault {
 
 pub type Result<T> = std::result::Result<T, Fault>;
 
+pub struct Master {
+    pub playlist: String,
+    pub clock: Option<i64>,
+}
+
+fn unix_millis() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
+}
+
+fn server_millis(master: &str) -> Option<f64> {
+    let info = master
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("#EXT-X-TWITCH-INFO:"))?;
+    let (_, rest) = info.split_once("SERVER-TIME=\"")?;
+    let seconds: f64 = rest.split_once('"')?.0.parse().ok()?;
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds * 1000.0)
+}
+
 #[derive(Clone)]
 pub struct Endpoints {
     pub gql: String,
@@ -181,7 +201,7 @@ impl Gql {
         response.text().await.map_err(|_| Fault::Network)
     }
 
-    pub async fn master(&self, login: &str, source: (&str, &str)) -> Result<String> {
+    pub async fn master(&self, login: &str, source: (&str, &str)) -> Result<Master> {
         self.master_with(self.request(None), login, source).await
     }
 
@@ -190,7 +210,7 @@ impl Gql {
         request: RequestBuilder,
         login: &str,
         (player, platform): (&str, &str),
-    ) -> Result<String> {
+    ) -> Result<Master> {
         let data = self
             .query(
                 request,
@@ -208,6 +228,7 @@ impl Gql {
         let token = &data["streamPlaybackAccessToken"];
         let signature = token["signature"].as_str().ok_or(Fault::Invalid)?;
         let value = token["value"].as_str().ok_or(Fault::Invalid)?;
+        let sent = unix_millis();
         let master = self
             .http
             .get(format!("{}/{login}.m3u8", self.ends.usher))
@@ -221,8 +242,14 @@ impl Gql {
             .send()
             .await
             .map_err(|_| Fault::Network)?;
+        let received = unix_millis();
         match master.status() {
-            status if status.is_success() => master.text().await.map_err(|_| Fault::Network),
+            status if status.is_success() => {
+                let playlist = master.text().await.map_err(|_| Fault::Network)?;
+                let clock = server_millis(&playlist)
+                    .map(|server| (server - (sent + received) / 2.0).round() as i64);
+                Ok(Master { playlist, clock })
+            }
             StatusCode::NOT_FOUND => Err(Fault::Offline),
             _ => Err(Fault::Network),
         }

@@ -1,5 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { channelUrl, compactOrder, parseChannel, playerKeys, rememberChannels, restore, type TileAudio, type Group, type SavedWall } from './wall'
+import { channelUrl, compactOrder, parseChannel, playerKeys, rememberChannels, restore, restoreLargerSlot, type TileAudio, type Group, type SavedWall } from './wall'
 import { masterMuted, masterVolume, playerPreferences, switchingWall } from './player'
 import { zoomed } from './playback'
 
@@ -8,6 +8,7 @@ type Player = {id:number; login:string; key:string}
 
 export function usePatrol(initial: Wall) {
   const layout = ref(initial.layout)
+  const largerSlot = ref(initial.largerSlot)
   const tileAudio = ref(initial.audio)
   const channelAudio = ref(initial.channelAudio)
   const byChannel = computed(() => playerPreferences.value.native && playerPreferences.value.volume_follow === 'channel')
@@ -84,8 +85,8 @@ export function usePatrol(initial: Wall) {
   }
 
   function saved(): SavedWall {
-    if (original) return original.wall
-    const wall = {layout:layout.value, locks:locks.value.size ? [...locks.value] : undefined, urls:savedSlots.value.map(channelUrl), audio:tileAudio.value,
+    if (original) return {...original.wall, largerSlot: largerSlot.value}
+    const wall = {largerSlot:largerSlot.value, layout:layout.value, locks:locks.value.size ? [...locks.value] : undefined, urls:savedSlots.value.map(channelUrl), audio:tileAudio.value,
       channelAudio:Object.fromEntries(channelAudio.value),
       manual:manual.value.map((level,i) => beforeRaid.get(i) ?? level)}
     return {...wall, masterMuted:masterMuted.value, groups:groups.value, seconds:seconds.value}
@@ -100,6 +101,11 @@ export function usePatrol(initial: Wall) {
 
   function resize(size: number) {
     const plan = !running.value && size < layout.value && compactOrder(slots.value, layout.value, locks.value)
+    const promoted = largerSlot.value
+    if (!running.value && promoted !== undefined) {
+      const destination = slots.value[promoted - 1] ? plan && plan.destination[promoted - 1] + 1 : undefined
+      largerSlot.value = restoreLargerSlot(size, destination || promoted)
+    }
     if (plan) {
       const {destination, reorder} = plan
       positions.value = positions.value.map(slot => destination[slot - 1] + 1)
@@ -118,7 +124,7 @@ export function usePatrol(initial: Wall) {
 
   function snapshot(name:string): Group {
     const count = layout.value
-    return {name,layout:count, masterMuted:masterMuted.value, urls:slots.value.slice(0,count).map(channelUrl),
+    return {name,largerSlot:largerSlot.value,layout:count, masterMuted:masterMuted.value, urls:slots.value.slice(0,count).map(channelUrl),
       audio:audio.value.slice(0,count).map(slot => ({...slot})), manual:manual.value.slice(0,count)}
   }
 
@@ -131,6 +137,7 @@ export function usePatrol(initial: Wall) {
   }
 
   function hydrate(wall:Wall) {
+    largerSlot.value = wall.largerSlot
     locks.value = wall.locks
     channelAudio.value = wall.channelAudio
     apply(wall)
@@ -142,6 +149,7 @@ export function usePatrol(initial: Wall) {
   }
 
   function load(wall:Wall) {
+    largerSlot.value = wall.largerSlot
     silence()
     const locked = [...locks.value].filter(slot => slot <= wall.layout)
     if (locked.length) {
@@ -288,6 +296,6 @@ export function usePatrol(initial: Wall) {
     clearInterval(timer)
     switchingWall.value = false
   })
-  return {leasedPlacement,displayLayout,layout,locks,toggleLock,clearMovedSlot,setTileVolume,followRaid,tileAudio,channelAudio,slots,savedSlots,beforeRaid,manual,positions,groups,seconds,changedAt,index,current,running,
+  return {leasedPlacement,displayLayout,layout,largerSlot,locks,toggleLock,clearMovedSlot,setTileVolume,followRaid,tileAudio,channelAudio,slots,savedSlots,beforeRaid,manual,positions,groups,seconds,changedAt,index,current,running,
     paused,remaining,groupMuted,tiles,saved,setVolume,resize,snapshot,hydrate,load,start,pause,show,stop}
 }

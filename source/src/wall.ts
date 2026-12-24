@@ -14,6 +14,7 @@ export function parseChannel(value: string) {
 
 export interface TileAudio { volume: number; muted: boolean; previous: number }
 export interface SavedWall {
+  largerSlot?: number
   locks?: number[]
   toolbarCollapsed?: boolean
   sidebarCollapsed?: boolean
@@ -47,6 +48,7 @@ function restoreSlots(value?: Partial<SavedWall> | null) {
 }
 
 export interface Group {
+  largerSlot?: number
   name: string
   layout: number
   urls: string[]
@@ -125,7 +127,7 @@ export function restore(value?: Partial<SavedWall> | null) {
     for (const group of value.groups.slice(0,64)) {
       if (typeof group?.name !== 'string' || !group.name.trim() || !layouts.includes(group.layout)) continue
       const {layout, slots, audio, manual, masterMuted} = restoreSlots(group)
-      groups.push({name:group.name.trim().slice(0,60),layout,masterMuted,urls:slots.slice(0,layout).map(channelUrl),
+      groups.push({largerSlot:restoreLargerSlot(layout, group.largerSlot), name:group.name.trim().slice(0,60),layout,masterMuted,urls:slots.slice(0,layout).map(channelUrl),
         audio:audio.slice(0,layout),manual:manual.slice(0,layout)})
     }
   }
@@ -138,7 +140,7 @@ export function restore(value?: Partial<SavedWall> | null) {
   }
   const wall = restoreSlots(value)
   const locks = new Set(Array.isArray(value?.locks) ? value.locks.filter(slot => Number.isInteger(slot) && wall.slots[slot - 1]) : [])
-  return {...wall, locks, groups, channelAudio,
+  return {...wall, locks, groups, channelAudio, largerSlot:restoreLargerSlot(wall.layout, value?.largerSlot),
     masterVolume:Number.isInteger(volume) && volume >= 1 && volume <= 100 ? volume : 100,
     toolbarCollapsed:value?.toolbarCollapsed === true,
     sidebarCollapsed:value?.sidebarCollapsed === true,
@@ -197,4 +199,12 @@ export function adjacentSlot(rects: Map<number, DOMRect>, slots: string[], curre
     }
   }
   return best?.slot
+}
+
+export function supportsLargerSlot(count: number) {
+  return count >= 2 && count <= 36 && layouts.includes(count)
+}
+
+export function restoreLargerSlot(count: number, slot: unknown) {
+  return supportsLargerSlot(count) && typeof slot === 'number' && Number.isInteger(slot) && slot > 0 && slot <= count ? slot : undefined
 }

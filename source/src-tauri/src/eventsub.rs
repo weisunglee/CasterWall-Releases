@@ -233,7 +233,14 @@ async fn drain_workers(workers: &[Arc<WorkerControl>], state: WorkerState) {
             });
             cleanup_log(&worker.diagnostics, "exit_cleanup_timed_out", None);
         }
-        futures_util::future::join_all(workers.iter().map(|worker| worker.wait_drained())).await;
+        if state.stopping() {
+            for worker in workers.iter().filter(|worker| !*worker.drained.borrow()) {
+                worker.abort.abort();
+            }
+        } else {
+            futures_util::future::join_all(workers.iter().map(|worker| worker.wait_drained()))
+                .await;
+        }
     }
 }
 
@@ -693,12 +700,13 @@ async fn stale_subscriptions(
 
 #[derive(Default)]
 struct Sweep {
-    state: tokio::sync::Mutex<SweepState>,
+    state: Mutex<SweepState>,
     previous: HashSet<String>,
 }
 
 #[derive(Default)]
 struct SweepState {
+    running: Option<watch::Receiver<()>>,
     last: [Option<Instant>; 2],
     limited_until: Option<Instant>,
 }
@@ -712,20 +720,41 @@ impl Sweep {
         recovery: bool,
     ) {
         let requested = Instant::now();
-        let mut state = self.state.lock().await;
         let index = usize::from(recovery);
-        if state.last.iter().flatten().any(|last| *last >= requested)
-            || (!recovery
-                && state.last[0].is_some_and(|last| last.elapsed() < Duration::from_millis(250)))
-            || state
-                .limited_until
-                .is_some_and(|until| until > Instant::now())
-        {
-            return;
-        }
+        let _completion = loop {
+            let mut running = {
+                let mut state = self.state.lock().unwrap();
+                match &state.running {
+                    Some(active) if active.has_changed().is_ok() => active.clone(),
+                    _ => {
+                        if state.last[index].is_some_and(|last| last >= requested)
+                            || (!recovery
+                                && state.last[0].is_some_and(|last| {
+                                    last.elapsed() < Duration::from_millis(250)
+                                }))
+                        {
+                            return;
+                        }
+                        if state
+                            .limited_until
+                            .is_some_and(|until| until > Instant::now())
+                        {
+                            drop(state);
+                            cleanup_log(diagnostics, "stale_cleanup_rate_limited", None);
+                            return;
+                        }
+                        let (done, active) = watch::channel(());
+                        state.running = Some(active);
+                        break done;
+                    }
+                }
+            };
+            let _ = running.changed().await;
+        };
+        let mut limited_until = None;
         let result = timeout(Duration::from_secs(3), async {
             let Some(ids) =
-                stale_subscriptions(api, auth, &self.previous, &mut state.limited_until).await
+                stale_subscriptions(api, auth, &self.previous, &mut limited_until).await
             else {
                 return false;
             };
@@ -745,7 +774,7 @@ impl Sweep {
                     break;
                 };
                 if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                    state.limited_until = Some(
+                    limited_until = Some(
                         Instant::now() + retry_delay(&response).unwrap_or(Duration::from_secs(10)),
                     );
                     break;
@@ -759,7 +788,11 @@ impl Sweep {
             deleted == found
         })
         .await;
-        state.last[index] = Some(Instant::now());
+        {
+            let mut state = self.state.lock().unwrap();
+            state.last[index] = Some(Instant::now());
+            state.limited_until = limited_until;
+        }
         if !matches!(result, Ok(true)) {
             cleanup_log(diagnostics, "stale_cleanup_incomplete", None);
         }
@@ -814,6 +847,16 @@ fn retry_delay(response: &reqwest::Response) -> Option<Duration> {
             })
         })
         .map(Duration::from_secs)
+}
+
+fn record_change(diagnostics: &ChatDiagnostics, topic: usize, deleting: bool) {
+    let operation = match (deleting, topic) {
+        (true, _) => "delete",
+        (false, RAID) => "raid_subscribe",
+        _ => "subscribe",
+    };
+    diagnostics.operation(operation, None);
+
 }
 
 async fn change(
@@ -1533,9 +1576,11 @@ async fn run(
                 diagnostics.operation("stale_subscriptions_reconnecting", None);
                 break;
             }
-            if desired.borrow().empty()
-                || (registry.active.is_empty() && !registry.wanted(&desired.borrow()))
-            {
+            let idle = {
+                let plan = desired.borrow();
+                plan.empty() || (registry.active.is_empty() && !registry.wanted(&plan))
+            };
+            if idle {
                 break;
             }
             tokio::select! {
@@ -1558,9 +1603,10 @@ async fn run(
                     diagnostics.queue(&plan, &registry, paced_until.saturating_duration_since(now));
                     if now < cooldown { registry.mark_limited(&plan); }
                     if now < next.max(cooldown) {continue;}
+                    registry.capacity(&plan);
+                    let selected = registry.next(&plan);
                     drop(plan);
-                    registry.capacity(&desired.borrow());
-                    if let Some((key,remove))=registry.next(&desired.borrow()) {
+                    if let Some((key,remove))=selected {
                         if remove.is_none() {
                             let mut allowed = joins.lock().unwrap();
                             if Instant::now() < *allowed {continue;}
@@ -1573,7 +1619,7 @@ async fn run(
                         };
                         registry.early.clear();
                         registry.creating=remove.is_none().then(||key.clone());
-                        diagnostics.operation(if remove.is_some() { "delete" } else if key.0 == RAID { "raid_subscribe" } else { "subscribe" }, None);
+                        record_change(&diagnostics, key.0, remove.is_some());
                         if key.0 == 0 && remove.is_none() {
                             desired.borrow().phase(&key.1, "subscribing");
                         }

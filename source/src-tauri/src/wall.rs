@@ -36,6 +36,13 @@ pub(crate) fn valid_audio_updates(updates: &AudioUpdates) -> bool {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Group {
+    #[serde(
+        default,
+        rename = "largerSlot",
+        deserialize_with = "read_larger_slot",
+        skip_serializing_if = "Option::is_none"
+    )]
+    larger_slot: Option<u8>,
     name: String,
     layout: u8,
     urls: Vec<String>,
@@ -48,6 +55,13 @@ struct Group {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wall {
+    #[serde(
+        default,
+        rename = "largerSlot",
+        deserialize_with = "read_larger_slot",
+        skip_serializing_if = "Option::is_none"
+    )]
+    larger_slot: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     layout: u8,
@@ -82,6 +96,157 @@ pub struct Wall {
         skip_serializing_if = "is_full_volume"
     )]
     master_volume: u8,
+}
+
+fn read_larger_slot<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u8>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_u64()
+        .and_then(|slot| u8::try_from(slot).ok())
+        .filter(|slot| (1..=36).contains(slot)))
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LargerSlotState {
+    layout: u8,
+    channels: [u8; 32],
+    slot: Option<u8>,
+    presets: BTreeMap<usize, PresetLargerSlot>,
+}
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PresetLargerSlot {
+    name: String,
+    layout: u8,
+    channels: [u8; 32],
+    slot: u8,
+}
+
+fn channel_signature(urls: &[String]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for url in urls {
+        digest.update(url.as_bytes());
+        digest.update([0]);
+    }
+    digest.finalize().into()
+}
+
+fn valid_larger_slot(layout: u8, slot: u8) -> bool {
+    (2..=36).contains(&layout) && LAYOUTS.contains(&layout) && (1..=layout).contains(&slot)
+}
+
+pub(crate) const LARGER_SLOTS_FOLDER: &str = "larger-slots";
+
+fn larger_slot_file(dir: &Path, number: u8) -> std::path::PathBuf {
+    dir.join(LARGER_SLOTS_FOLDER).join(number.to_string())
+}
+
+pub(crate) fn clear_larger_slots(dir: &Path) -> io::Result<()> {
+    let folder = dir.join(LARGER_SLOTS_FOLDER);
+    match fs::symlink_metadata(&folder) {
+        Ok(info) if info.file_type().is_dir() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    for number in 1..=8 {
+        let path = larger_slot_file(dir, number);
+        match fs::symlink_metadata(&path) {
+            Ok(info) if info.file_type().is_file() => fs::remove_file(path)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    crate::storage::sweep(&folder);
+    if fs::read_dir(&folder)?.next().is_none() {
+        fs::remove_dir(folder)?;
+    }
+    Ok(())
+}
+
+impl Wall {
+    pub(crate) fn compatible(&self) -> Self {
+        let mut wall = self.clone();
+        wall.larger_slot = None;
+        for preset in &mut wall.groups {
+            preset.larger_slot = None;
+        }
+        wall
+    }
+
+    fn restore_larger_slots(&mut self, dir: &Path, number: u8) {
+        self.larger_slot = None;
+        for preset in &mut self.groups {
+            preset.larger_slot = None;
+        }
+        let Some(state) = crate::settings::read::<LargerSlotState>(&larger_slot_file(dir, number))
+        else {
+            return;
+        };
+        if state.layout == self.layout && state.channels == channel_signature(&self.urls) {
+            self.larger_slot = state
+                .slot
+                .filter(|&slot| valid_larger_slot(self.layout, slot));
+        }
+        for (index, saved) in state.presets {
+            if let Some(preset) = self.groups.get_mut(index) {
+                if saved.name == preset.name
+                    && saved.layout == preset.layout
+                    && saved.channels == channel_signature(&preset.urls)
+                    && valid_larger_slot(preset.layout, saved.slot)
+                {
+                    preset.larger_slot = Some(saved.slot);
+                }
+            }
+        }
+    }
+
+    fn store_larger_slots(&self, dir: &Path, number: u8) {
+        let file = larger_slot_file(dir, number);
+        let slot = self
+            .larger_slot
+            .filter(|&slot| valid_larger_slot(self.layout, slot));
+        let presets: BTreeMap<_, _> = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, preset)| {
+                let slot = preset
+                    .larger_slot
+                    .filter(|&slot| valid_larger_slot(preset.layout, slot))?;
+                Some((
+                    index,
+                    PresetLargerSlot {
+                        name: preset.name.clone(),
+                        layout: preset.layout,
+                        channels: channel_signature(&preset.urls),
+                        slot,
+                    },
+                ))
+            })
+            .collect();
+        if slot.is_none() && presets.is_empty() {
+            let _ = fs::remove_file(file);
+            return;
+        }
+        let state = LargerSlotState {
+            layout: self.layout,
+            channels: channel_signature(&self.urls),
+            slot,
+            presets,
+        };
+        if crate::settings::read::<LargerSlotState>(&file).as_ref() != Some(&state) {
+            if let Err(error) = crate::settings::write(&file, &state) {
+                eprintln!("Could not save larger slot for wall {number}: {error}");
+            }
+        }
+    }
 }
 
 const WALL_NAME_LIMIT: usize = 48;
@@ -203,6 +368,7 @@ impl Slots {
 impl Default for Wall {
     fn default() -> Self {
         Self {
+            larger_slot: None,
             name: String::new(),
             layout: 4,
             urls: vec![String::new(); 64],
@@ -343,11 +509,16 @@ impl Wall {
         if file.metadata().ok()?.len() > 4 * 1024 * 1024 {
             return None;
         }
-        serde_json::from_reader::<_, Self>(file)
+        let mut wall = serde_json::from_reader::<_, Self>(file)
             .ok()
-            .filter(Self::valid)
+            .filter(Self::valid)?;
+        wall.restore_larger_slots(dir, 1);
+        Some(wall)
     }
     fn panels(&mut self, from: &Self) {
+        self.larger_slot = from
+            .larger_slot
+            .filter(|slot| *slot <= self.layout && (2..=36).contains(&self.layout));
         self.toolbar_collapsed = from.toolbar_collapsed;
         self.sidebar_collapsed = from.sidebar_collapsed;
         self.chat_hidden = from.chat_hidden;
@@ -370,12 +541,13 @@ impl Wall {
         }
         fs::create_dir_all(dir)?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        crate::settings::put(&mut file, self)?;
+        crate::settings::put(&mut file, &self.compatible())?;
         match mode {
             WriteMode::Ordinary => file.flush()?,
             WriteMode::Recovery => sync_wall_file(file.as_file())?,
         }
         file.persist(dir.join(crate::settings::WALL))?;
+        self.store_larger_slots(dir, 1);
         Ok(())
     }
 }
@@ -409,10 +581,27 @@ impl Walls {
     }
 
     fn read_file(dir: &Path) -> Self {
-        crate::settings::read::<Self>(&dir.join(crate::settings::WALLS))
+        let mut walls = crate::settings::read::<Self>(&dir.join(crate::settings::WALLS))
             .filter(Self::valid)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        walls.restore_larger_slots(dir);
+        walls
     }
+    pub(crate) fn compatible(&self) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|(&number, wall)| (number, wall.compatible()))
+                .collect(),
+        )
+    }
+
+    fn restore_larger_slots(&mut self, dir: &Path) {
+        for (&number, wall) in &mut self.0 {
+            wall.restore_larger_slots(dir, number);
+        }
+    }
+
     pub fn owned(file: &Path) -> bool {
         crate::settings::read::<Self>(file).is_some_and(|walls| walls.valid())
     }
@@ -471,19 +660,27 @@ impl SwapCommit {
         if file.metadata()?.len() > crate::saved::LARGE * 2 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let commit: Self = serde_json::from_reader(file)?;
+        let mut commit: Self = serde_json::from_reader(file)?;
         if commit.open.as_ref().is_some_and(|open| !open.valid())
             || !commit.secondary.valid()
             || commit.main.as_ref().is_some_and(|wall| !wall.valid())
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        if let Some(main) = &mut commit.main {
+            main.restore_larger_slots(dir, 1);
+        }
+        commit.secondary.restore_larger_slots(dir);
         Ok(Some(commit))
     }
 
     fn publish(&self, dir: &Path) -> io::Result<()> {
         let path = dir.join(crate::settings::WALL_SWAP);
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = serde_json::to_vec(&Self {
+            open: self.open.clone(),
+            main: self.main.as_ref().map(Wall::compatible),
+            secondary: self.secondary.compatible(),
+        })?;
         if bytes.len() as u64 > crate::settings::size_limit(&path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -503,7 +700,13 @@ impl SwapCommit {
         if let Some(main) = &self.main {
             main.save_file(dir, WriteMode::Recovery)?;
         }
-        crate::settings::write(&dir.join(crate::settings::WALLS), &self.secondary)?;
+        crate::settings::write(
+            &dir.join(crate::settings::WALLS),
+            &self.secondary.compatible(),
+        )?;
+        for (&number, wall) in &self.secondary.0 {
+            wall.store_larger_slots(dir, number);
+        }
         if let Some(open) = &self.open {
             crate::settings::write(&dir.join(crate::settings::OPEN_WALLS), open)?;
         }
@@ -574,13 +777,14 @@ pub(crate) fn swap_saved_slots(
     } else {
         None
     };
-    let secondary = if present(crate::settings::WALLS)? {
+    let mut secondary = if present(crate::settings::WALLS)? {
         crate::settings::read::<Walls>(&dir.join(crate::settings::WALLS))
             .filter(Walls::valid)
             .ok_or("unavailable")?
     } else {
         Walls::default()
     };
+    secondary.restore_larger_slots(dir);
     if !open.valid() || !crate::settings::fits(&dir.join(crate::settings::OPEN_WALLS), &open) {
         return Err("unavailable");
     }
@@ -615,12 +819,12 @@ pub(crate) fn swap_saved_slots(
             manual.clear();
         }
     }
-    if !crate::settings::fits(&dir.join(crate::settings::WALLS), &commit.secondary)
-        || commit
-            .main
-            .as_ref()
-            .is_some_and(|main| !crate::settings::fits(&dir.join(crate::settings::WALL), main))
-    {
+    if !crate::settings::fits(
+        &dir.join(crate::settings::WALLS),
+        &commit.secondary.compatible(),
+    ) || commit.main.as_ref().is_some_and(|main| {
+        !crate::settings::fits(&dir.join(crate::settings::WALL), &main.compatible())
+    }) {
         return Err("unavailable");
     }
     let state = |number| {
@@ -795,7 +999,9 @@ impl SavedWalls {
         }
         self.walls.0.insert(number, next);
         let stored = self.store(&dir.join(crate::settings::WALLS));
-        if stored.is_err() {
+        if stored.is_ok() {
+            self.walls.0[&number].store_larger_slots(dir, number);
+        } else {
             match previous {
                 Some(wall) => self.walls.0.insert(number, wall),
                 None => self.walls.0.remove(&number),
@@ -816,7 +1022,7 @@ impl SavedWalls {
     }
 
     fn store(&mut self, file: &Path) -> io::Result<()> {
-        let bytes = serde_json::to_vec(&self.walls)?;
+        let bytes = serde_json::to_vec(&self.walls.compatible())?;
         if bytes.len() as u64 > crate::settings::size_limit(file) {
             return Err(io::ErrorKind::InvalidInput.into());
         }

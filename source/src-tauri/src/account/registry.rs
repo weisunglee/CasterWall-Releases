@@ -1442,6 +1442,43 @@ impl Registry {
                 .all(|scene| scene.ready && !scene.patrolling())
     }
 
+    pub(super) fn stream_removed(
+        &self,
+        wall: u8,
+        channel: Option<&str>,
+        session: &Session,
+        request: &crate::live_chat::Request,
+    ) -> Option<Vec<(u8, String)>> {
+        let crate::live_chat::Request::StreamRemoved { login, owner, id } = request else {
+            return None;
+        };
+        if channel.is_some() || session.owner.as_deref() != Some(owner) {
+            return None;
+        }
+        let target = self.removed_stream_chat(wall, login);
+        let script = |detail: serde_json::Value| {
+            format!("window.dispatchEvent(new CustomEvent('cw-stream-chat-retired',{{detail:{detail}}}));")
+        };
+        let mut replies = Vec::new();
+        if let Some(other) = target.filter(|target| *target != wall) {
+            replies.push((
+                other,
+                script(serde_json::json!({"owner":owner,"login":login})),
+            ));
+        }
+        replies.push((
+            wall,
+            script(serde_json::json!({
+                "owner":owner,"id":id,"login":(target == Some(wall)).then_some(login)
+            })),
+        ));
+        Some(replies)
+    }
+
+    fn removed_stream_chat(&self, wall: u8, login: &str) -> Option<u8> {
+        (!self.has_channel(login)).then(|| self.chats.owner(login).unwrap_or(wall))
+    }
+
     fn has_channel(&self, login: &str) -> bool {
         self.scenes.values().any(|scene| {
             scene

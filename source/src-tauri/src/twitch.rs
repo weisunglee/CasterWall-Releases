@@ -59,6 +59,12 @@ impl Session {
         &self.user
     }
 
+    pub(crate) fn same_grant(&self, other: &Session) -> bool {
+        self.user == other.user
+            && self.tokens.refresh_token == other.tokens.refresh_token
+            && self.tokens.access_token == other.tokens.access_token
+    }
+
     pub fn same_token(&self, other: &Session) -> bool {
         self.user == other.user
             && self.irc_login == other.irc_login
@@ -79,7 +85,7 @@ impl Session {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     Unauthorized,
     Storage,
@@ -240,8 +246,31 @@ fn helix_endpoint(path: &str) -> &'static str {
 
 
 
+type RotationResult = Result<(Tokens, bool)>;
+struct Rotation {
+    previous: Arc<Session>,
+    result: tokio::sync::watch::Receiver<Option<RotationResult>>,
+}
+
+static REFRESHES: std::sync::LazyLock<tokio::sync::watch::Sender<(usize, bool)>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel((0, false)).0);
+
+struct RefreshGuard;
+impl Drop for RefreshGuard {
+    fn drop(&mut self) {
+        REFRESHES.send_modify(|(count, _)| *count -= 1);
+    }
+}
+
+pub(crate) async fn wait_for_refreshes() {
+    REFRESHES.send_modify(|(_, closing)| *closing = true);
+    let mut active = REFRESHES.subscribe();
+    let _ = active.wait_for(|(count, _)| *count == 0).await;
+}
+
 #[derive(Clone)]
 pub struct Api {
+    rotation: Arc<std::sync::Mutex<Option<Rotation>>>,
     vault: Option<Arc<Vault>>,
     http: Client,
     oauth: String,
@@ -383,6 +412,7 @@ fn trusted_avatar(raw: &str) -> bool {
 impl Api {
     pub fn new(vault: Arc<Vault>) -> Self {
         Self {
+            rotation: Default::default(),
             vault: Some(vault),
             http: Client::builder()
                 .timeout(Duration::from_secs(15))
@@ -440,10 +470,11 @@ impl Api {
         Ok(data)
     }
 
-    async fn refresh(&self, session: &mut Session) -> Result<()> {
+    async fn exchange_refresh(&self, session: &Session) -> RotationResult {
         let response = self
             .http
             .post(format!("{}/token", self.oauth))
+            .timeout(Duration::from_secs(120))
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", CLIENT),
@@ -456,9 +487,88 @@ impl Api {
         if response.status() == StatusCode::BAD_REQUEST {
             return Err(Error::Unauthorized);
         }
-        session.tokens = decode(Ok(response)).await?;
-        session.dirty = true;
+        let tokens = decode(Ok(response)).await?;
+        let saved = self.store_rotation(session, &tokens)?;
+        Ok((tokens, saved))
+    }
+
+    fn store_rotation(&self, previous: &Session, tokens: &Tokens) -> Result<bool> {
+        let Some(vault) = &self.vault else {
+            return Ok(true);
+        };
+        let mut next = previous.socket_session();
+        next.tokens = tokens.clone();
+        match vault.rotate(previous, &next) {
+            Ok(true) => Ok(true),
+            Ok(false) => Err(Error::Unauthorized),
+            Err(_) => Ok(false),
+        }
+    }
+
+    pub(crate) fn forget_rotation(&self) {
+        self.rotation.lock().unwrap().take();
+    }
+
+    fn rotation(&self, session: &Session) -> tokio::sync::watch::Receiver<Option<RotationResult>> {
+        let mut slot = self.rotation.lock().unwrap();
+        if let Some(active) = slot
+            .as_ref()
+            .filter(|active| active.previous.same_grant(session))
+        {
+            return active.result.clone();
+        }
+        let mut previous = session.socket_session();
+        previous.tokens = session.tokens.clone();
+        let previous = Arc::new(previous);
+        let (done, result) = tokio::sync::watch::channel(None);
+        *slot = Some(Rotation {
+            previous: previous.clone(),
+            result: result.clone(),
+        });
+        let api = self.clone();
+        if !REFRESHES.send_if_modified(|(count, closing)| {
+            if *closing {
+                return false;
+            }
+            *count += 1;
+            true
+        }) {
+            done.send_replace(Some(Err(Error::Network)));
+            return result;
+        }
+        let guard = RefreshGuard;
+        tokio::spawn(async move {
+            let _guard = guard;
+            let outcome = api.exchange_refresh(&previous).await;
+            if outcome.is_err() {
+                let mut slot = api.rotation.lock().unwrap();
+                if slot
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(&active.previous, &previous))
+                {
+                    slot.take();
+                }
+            }
+            done.send_replace(Some(outcome));
+        });
+        result
+    }
+
+    async fn refresh(&self, session: &mut Session) -> Result<()> {
         self.persist(session)?;
+        let mut result = self.rotation(session);
+        let (tokens, saved) =
+            tokio::time::timeout(Duration::from_secs(15), result.wait_for(Option::is_some))
+                .await
+                .map_err(|_| Error::Network)?
+                .map_err(|_| Error::Network)?
+                .clone()
+                .unwrap()?;
+        if !saved && !self.store_rotation(session, &tokens)? {
+            return Err(Error::Storage);
+        }
+        session.tokens = tokens;
+        session.dirty = false;
         self.check_user(session).await
     }
 
@@ -478,6 +588,7 @@ impl Api {
             if let Some(vault) = &self.vault {
                 vault.save(session).map_err(|_| Error::Storage)?;
             }
+            self.forget_rotation();
             session.dirty = false;
         }
         Ok(())
@@ -1225,5 +1336,7 @@ impl CheermoteCache {
         (data, expiry)
     }
 }
+
+
 
 

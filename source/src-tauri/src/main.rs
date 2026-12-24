@@ -132,6 +132,18 @@ fn startup_message(error: storage::StartupError) -> String {
 
 
 
+async fn finish_account_requests() {
+    tokio::join!(eventsub::shutdown_for_exit(), twitch::wait_for_refreshes());
+}
+
+fn wait_for_account_cleanup(cleanup: std::sync::mpsc::Receiver<()>) -> bool {
+    cleanup
+        .recv_timeout(std::time::Duration::from_millis(1200))
+        .is_ok()
+}
+
+
+
 fn main() {
     let startup = std::time::Instant::now();
     let previous_panic = std::panic::take_hook();
@@ -353,9 +365,23 @@ fn main() {
         }
         tauri::RunEvent::ExitRequested { .. } => wall_window::shutdown(app),
         tauri::RunEvent::Exit => {
-            let eventsub = tauri::async_runtime::spawn(eventsub::shutdown_for_exit());
+            let (finished, cleanup) = std::sync::mpsc::channel();
+            let account_cleanup = tauri::async_runtime::spawn(async move {
+                finish_account_requests().await;
+                let _ = finished.send(());
+            });
             runtime::quiesce_for_exit();
-            let _ = tauri::async_runtime::block_on(eventsub);
+            if !wait_for_account_cleanup(cleanup) {
+                account_cleanup.abort();
+                if let Some(log) = app_log::active() {
+                    log.event(
+                        app_log::Level::Warn,
+                        "account",
+                        "exit_wait_abandoned",
+                        Some(("timeout_ms", 1200)),
+                    );
+                }
+            }
             preferences_window::flush_color();
             wall_window::shutdown(app);
             whispers::flush_all();

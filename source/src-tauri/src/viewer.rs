@@ -253,7 +253,12 @@ async fn serve_asset(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if let Some(rest) = request.uri().path().strip_prefix("/play/") {
+    if request.uri().path().starts_with("/play/") {
+        let target = request
+            .uri()
+            .path_and_query()
+            .map_or(request.uri().path(), |target| target.as_str());
+        let rest = target.strip_prefix("/play/").unwrap_or_default();
         return Ok(hub.respond(request.method(), rest).await);
     }
     #[cfg(all(dev, not(test)))]

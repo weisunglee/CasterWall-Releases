@@ -2,9 +2,9 @@
 import { t } from './i18n'
 import { wallWatchdog } from './wallWatchdog'
 import type { TileAudio } from './wall'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { playbackState } from './playing'
-import { enqueue, qualityCap, streams, zoomed } from './playback'
+import { checkQualityDensity, enqueue, largerQualitySlot, qualityBudgets, qualityCap, qualityGeometry, registerQualityPicture, streams, zoomed } from './playback'
 import { surfaceStatus } from './pluginSurface'
 import { Play } from 'pulsoicon-vue/icons/play'
 import { Pause } from 'pulsoicon-vue/icons/pause'
@@ -13,8 +13,9 @@ import { VolumeX } from 'pulsoicon-vue/icons/volume-x'
 import { Expand } from 'pulsoicon-vue/icons/expand'
 import { Shrink } from 'pulsoicon-vue/icons/shrink'
 import QualityMenu from './QualityMenu.vue'
-import Hls, { type ErrorData } from 'hls.js'
+import Hls, { FetchLoader, type ErrorData, type HlsConfig, type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from 'hls.js'
 import { masterMuted, masterVolume, switchingWall, playbackPath, playerPreferences } from './player'
+import { announcesBreak, createLivePace, CROWDED_FLOOR, dateAt, DWELL, finishedEnd, GRACE, lingerTarget, LINGER_LIMIT, lingerPool, listsAhead, liveTarget, loadStep, MAX_BEHIND, PACED_STREAMS, pauseAllowance, RESUME_BUFFER, SELECTED_FLOOR, SETTLE, strained, UNSELECTED_FLOOR } from './livePace'
 
 const props = defineProps<{ slotNumber:number; focused:boolean; zoomLabel:string; startPaused:boolean; patrol:boolean; background:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; login: string; zoom: boolean }>()
 const emit = defineEmits<{ zoom: []; toggleFocusAudio: []; suspend: [paused: boolean] }>()
@@ -23,6 +24,18 @@ const mediaKey = ref(0)
 const video = ref<HTMLVideoElement>()
 const status = ref<Status>('loading')
 const paused = ref(props.startPaused)
+let settledBudget: number | undefined
+let lastLevels: Hls['levels'] = []
+let lastCap = -1
+const largerSlot = inject(largerQualitySlot, ref<number>())
+let unregisterQuality: (() => void) | undefined
+
+function readPicture() {
+  const element = video.value
+  if (!element || props.background) return
+  return { levels: lastLevels, width: element.clientWidth, height: element.clientHeight, density: devicePixelRatio,
+    previous: lastCap, larger: props.slotNumber === largerSlot.value }
+}
 const silenced = ref(false)
 const muted = computed(() => switchingWall.value || props.background || props.silence || masterMuted.value || (props.focusMute ?? props.audio.muted) || silenced.value || props.audio.volume === 0)
 const outputVolume = computed(() => props.audio.volume * (masterVolume.value / 100))
@@ -40,7 +53,7 @@ const levels = ref<{ index: number; name: string }[]>([])
 const level = ref(-1)
 let hls: Hls | undefined
 let retry: ReturnType<typeof setTimeout> | undefined
-interface Source { player: string; platform: string; qualities: number; segments: number; sequence: number | null; status: number; filter?: string[] }
+interface Source { player: string; platform: string; qualities: number; segments: number; ahead?: number; clock?: number | null; sequence: number | null; status: number; filter?: string[] }
 const debug = ref<string[]>([])
 let ticker: ReturnType<typeof setInterval> | undefined
 let source: Source | undefined
@@ -61,14 +74,17 @@ function render() {
   if (source) {
     lines.push(t('Source {a}/{b}', { a: source.player, b: source.platform }))
     if (Array.isArray(source.filter)) lines.push(...source.filter.filter(line => typeof line === 'string'))
-    lines.push(t('Playlist HTTP {a} · sequence {b} · segments {c} · qualities {d}', { a: source.status || '—', b: source.sequence ?? '—', c: source.segments, d: source.qualities }))
+    lines.push(t('Playlist HTTP {a} · sequence {b} · segments {c} · qualities {d}', { a: source.status || '—', b: source.sequence ?? '—', c: source.ahead ? `${source.segments}+${source.ahead}` : source.segments, d: source.qualities }))
   } else lines.push(t('Source —'))
   const current = hls?.levels[hls.currentLevel]
   const picked = current ? `${current.name || `${current.height}p`} ${current.width}x${current.height} ${megabits(current.bitrate)}` : '—'
   lines.push(t('Quality {a} ({b}) · slot {c}x{d} @{e}x · cap {f}p', { a: picked, b: hls?.autoLevelEnabled ? t('auto') : t('manual'), c: element.clientWidth, d: element.clientHeight, e: devicePixelRatio, f: hls?.levels[hls.autoLevelCapping]?.height ?? "—" }))
   const ranges = element.buffered
   const ahead = ranges.length ? ranges.end(ranges.length - 1) - element.currentTime : null
-  lines.push(t('Buffer {a} · latency {b} · bandwidth {c}', { a: seconds(ahead), b: seconds(hls?.latency), c: megabits(hls?.bandwidthEstimate) }))
+  const date = hls ? dateAt(hls.latestLevelDetails?.fragments, element.currentTime) ?? hls.playingDate?.getTime() : null
+  const behind = typeof date === 'number' && typeof source?.clock === 'number' ? (Date.now() + source.clock - date) / 1000 : null
+  lines.push(t('Buffer {a} · behind live {b} · bandwidth {c}', { a: seconds(ahead), b: seconds(behind), c: megabits(hls?.bandwidthEstimate) }))
+  if (hls) lines.push(t('Buffer floor {a} · speed {b} · low latency {c}', { a: paced() && !onBreak() ? seconds(pace.floor(tip ? SELECTED_FLOOR : UNSELECTED_FLOOR)) : '—', b: `${element.playbackRate.toFixed(2)}x`, c: tip && !onBreak() ? t('on') : t('off') }))
   const quality = element.getVideoPlaybackQuality?.()
   lines.push(t('Dropped frames {a} · restarts {b} · state {c}', { a: quality ? `${quality.droppedVideoFrames}/${quality.totalVideoFrames}` : '—', b: Math.max(restarts, 0), c: status.value }))
   lines.push(...surfaceStatus(props.login))
@@ -109,6 +125,104 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined
 let observer: ResizeObserver
 let running = false
 let path: string | undefined
+const pace = createLivePace()
+const streaming = typeof ReadableStream === 'function' && typeof Request === 'function' && typeof AbortController === 'function'
+let mode: 'plain' | 'low' | 'linger' = 'plain'
+let tip = false
+let moved = false
+let focusedAt = performance.now()
+let lingerSince = 0
+let settling = 0
+let estimate = NaN
+let excused = -Infinity
+let cutUntil = -Infinity
+let held: ReturnType<typeof setInterval> | undefined
+let lowBlockedUntil = 0
+
+function paced() {
+  return streams.value <= PACED_STREAMS
+}
+function lowAllowed() {
+  return streaming && paced() && !props.patrol && !props.background && performance.now() >= lowBlockedUntil
+}
+function onBreak() {
+  return announcesBreak(hls?.latestLevelDetails?.dateRanges)
+}
+function low() {
+  return mode !== 'plain'
+}
+function speed(rate: number) {
+  const element = video.value
+  if (element && !held && element.playbackRate !== rate) element.playbackRate = rate
+}
+function resume() {
+  if (!held) return
+  clearInterval(held)
+  held = undefined
+  cutUntil = -Infinity
+  excused = Math.min(excused, performance.now() + 500)
+  pace.reset()
+  speed(1)
+}
+function hold() {
+  const element = video.value
+  if (!element || held) return
+  const until = cutUntil
+  let arrived = 0
+  element.playbackRate = 0
+  held = setInterval(() => {
+    const now = performance.now()
+    const ranges = element.buffered
+    const ahead = ranges.length ? ranges.end(ranges.length - 1) - element.currentTime : 0
+    if (!arrived && ahead >= 0.5) arrived = now
+    if (now >= until || (arrived && now - arrived >= RESUME_BUFFER * 1000)) resume()
+  }, 100)
+}
+function cut() {
+  cutUntil = excused = performance.now() + pauseAllowance(hls?.latestLevelDetails?.averagetargetduration)
+}
+function evict() {
+  leaveLow(false)
+}
+function enterLow() {
+  if (mode === 'plain' && hls) estimate = hls.bandwidthEstimate
+  if (mode === 'linger') lingerPool.leave(evict)
+  if (hls) {
+    hls.config.progressive = true
+    hls.config.liveMaxLatencyDuration = Infinity
+  }
+  mode = 'low'
+  pace.restart()
+}
+function leaveLow(prepared: boolean) {
+  if (mode === 'plain') return
+  if (mode === 'linger') lingerPool.leave(evict)
+  mode = 'plain'
+  pace.restart()
+  if (tip && !prepared && running && !paused.value) cut()
+  tip = false
+  if (!hls) return
+  hls.config.liveMaxLatencyDuration = MAX_BEHIND
+  if (Number.isFinite(estimate)) hls.bandwidthEstimate = estimate
+  applyQuality()
+}
+function pin() {
+  if (!hls || level.value >= 0) return
+  const index = hls.autoLevelCapping
+  if (index >= 0 && hls.loadLevel !== index) hls.loadLevel = index
+}
+function linger() {
+  if (!tip) return leaveLow(true)
+  mode = 'linger'
+  lingerSince = performance.now()
+  lingerPool.join(evict)
+  applyQuality()
+}
+watch(() => props.focused, focused => {
+  focusedAt = performance.now()
+  if (focused && mode === 'linger') enterLow()
+  else if (focused && mode === 'low') pace.restart()
+}, { flush: 'sync' })
 
 function setPlaying(active: boolean) {
   if (video.value) playbackState(video.value, active ? props.login : undefined)
@@ -120,6 +234,11 @@ function stop() {
   generation++
   running = false
   path = undefined
+  resume()
+  if (mode === 'linger') lingerPool.leave(evict)
+  mode = 'plain'
+  tip = false
+  cutUntil = -Infinity
   setPlaying(false)
   clearTimeout(retry)
   retry = undefined
@@ -127,6 +246,7 @@ function stop() {
   release = undefined
   const previous = hls
   hls = undefined
+  settledBudget = undefined
   previous?.destroy()
   const element = video.value
   if (element && element.hasAttribute('src')) {
@@ -213,9 +333,12 @@ function cap(initial = false) {
   const full = zoomed.value
   const visible = !full || full.contains(element)
   const count = full ? 1 : streams.value
+  if (!resizeTimer) settledBudget = !full && largerSlot.value && count > 4
+    ? qualityBudgets.value?.get(readPicture) : undefined
   const index = qualityCap(hls.levels, element.clientWidth, element.clientHeight, devicePixelRatio, count,
-    !visible || performance.now() < stressedUntil, hls.autoLevelCapping)
+    !visible || performance.now() < stressedUntil, hls.autoLevelCapping, count > 4 ? settledBudget : undefined)
   if (initial) hls.startLevel = count > 4 ? 0 : index
+  lastCap = index
   if (index === hls.autoLevelCapping) return
   hls.autoLevelCapping = index
   window.casterAccount?.('playerqualityauto')
@@ -233,6 +356,11 @@ function start() {
   restarts++
   started = progress = wallWatchdog.now()
   healthySince = lastTime = frames = dropped = 0
+  pace.reset()
+  pace.forgive()
+  moved = false
+  settling = 0
+  estimate = NaN
   status.value = 'loading'
   levels.value = []
   level.value = -1
@@ -247,7 +375,15 @@ function start() {
       maxMaxBufferLength: 12,
       backBufferLength: 3,
       liveSyncDuration: 6,
-      liveMaxLatencyDuration: 18,
+      liveMaxLatencyDuration: MAX_BEHIND,
+      progressive: streaming,
+      fLoader: class extends FetchLoader {
+        load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>) {
+          const bitrate = 'frag' in context ? hls?.levels[(context as { frag: { level: number } }).frag.level]?.bitrate : undefined
+          super.load(context, { ...config, highWaterMark: loadStep(config.highWaterMark, bitrate) }, callbacks)
+        }
+      } as HlsConfig['fLoader'],
+      fetchSetup: (context, init) => new Request('type' in context && context.type === 'level' && low() ? `${context.url}?low` : context.url, init),
     })
     player.on(Hls.Events.MANIFEST_PARSED, () => {
       if (player !== hls) return
@@ -255,12 +391,19 @@ function start() {
       player.startLoad()
       void play()
     })
+    player.config.progressive = false
     player.on(Hls.Events.LEVELS_UPDATED, () => {
-      if (player === hls) applyQuality()
+      if (player !== hls) return
+      if (largerSlot.value) qualityGeometry.value++
+      applyQuality()
+    })
+    player.on(Hls.Events.FRAG_LOADED, () => {
+      if (player === hls) player.config.progressive = mode !== 'plain'
     })
     player.on(Hls.Events.ERROR, (_, data) => {
-      if (!data.fatal || hls !== player) return
-      fail(data.details, data)
+      if (hls !== player) return
+      if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) lowBlockedUntil = performance.now() + 60000
+      if (data.fatal) fail(data.details, data)
     })
     player.loadSource(url)
     player.attachMedia(element)
@@ -276,22 +419,79 @@ function playing() {
   release = undefined
   paused.value = false
   status.value = 'playing'
+  pace.recovered(performance.now())
   lastTime = video.value.currentTime
   progress = wallWatchdog.now()
 }
 
+function keepPace() {
+  const element = video.value
+  if (!hls || !element || paused.value || status.value !== 'playing' || element.seeking || held) return
+  const ranges = element.buffered
+  if (!ranges.length) return
+  const now = performance.now()
+  const details = hls.latestLevelDetails
+  const period = details?.averagetargetduration
+  const ahead = ranges.end(ranges.length - 1) - element.currentTime
+  if (mode === 'plain' && props.focused && lowAllowed() && now - focusedAt >= DWELL) enterLow()
+  else if (mode !== 'plain' && !lowAllowed()) leaveLow(false)
+  else if (mode === 'low' && !props.focused && now - focusedAt >= GRACE) linger()
+  const listed = mode !== 'plain' && listsAhead(details?.fragments)
+  if (tip && !listed) cut()
+  if (listed && !tip) settling = now + SETTLE
+  tip = listed
+  if (!paced()) {
+    if (!moved) return speed(1)
+    const { rate, ready } = pace.build(now, ahead, CROWDED_FLOOR, period)
+    if (ready) {
+      moved = false
+      pace.reset()
+    }
+    return speed(ready ? 1 : rate)
+  }
+  if (announcesBreak(details?.dateRanges)) {
+    if (mode === 'linger') leaveLow(true)
+    pace.reset()
+    return speed(1)
+  }
+  if (mode === 'linger') {
+    if (!listed) leaveLow(true)
+    else {
+      pin()
+      const { rate, ready } = pace.build(now, ahead, lingerTarget(period, pace.floor(UNSELECTED_FLOOR)), period)
+      if (!ready && now - lingerSince < LINGER_LIMIT) return speed(rate)
+      leaveLow(ready)
+    }
+  }
+  if (now < settling) return pace.restart()
+  if (mode === 'low' && !props.focused) return
+  const { rate, skip } = pace.sample(now, ahead, tip ? SELECTED_FLOOR : UNSELECTED_FLOOR, period, !tip)
+  if (skip) {
+    excused = Math.max(excused, now + 1500)
+    element.currentTime += skip
+  }
+  if (skip || rate !== 1) moved = true
+  speed(rate)
+}
+
 function waiting() {
   if (!running || paused.value) return
+  const now = performance.now()
+  if (now < cutUntil) return hold()
+  if (now < excused) return
+  if (status.value === 'playing' && !video.value?.seeking) pace.stalled(now)
   setPlaying(false)
   status.value = 'loading'
   healthySince = 0
-  if (!release && level.value < 0) {
-    stressedUntil = performance.now() + 15000
+  if (!release && level.value < 0 && mode === 'plain' &&
+      (!paced() || strained(hls?.bandwidthEstimate, hls?.levels[hls.loadLevel]?.bitrate))) {
+    stressedUntil = now + 15000
     cap()
   }
 }
 
 function checkProgress() {
+  checkQualityDensity(devicePixelRatio)
   const element = video.value
   if (!running || !element || paused.value) return
   const now = performance.now()
@@ -324,8 +524,9 @@ function mediaEvent(event: Event) {
   switch (event.type) {
     case 'playing': return playing()
     case 'waiting': return waiting()
-    case 'pause':
-    case 'seeking': return setPlaying(false)
+    case 'timeupdate': return keepPace()
+    case 'seeking': if (performance.now() < excused) break
+    case 'pause': pace.reset(); return setPlaying(false)
     case 'seeked': lastTime = element.currentTime; break
     case 'ended': return fail('ended')
     case 'error': if (!hls && element.error) fail('videoElement')
@@ -337,7 +538,8 @@ function togglePlay() {
     paused.value = false
     if (!running || !element) return schedule()
     progress = wallWatchdog.now()
-    if (hls && Number.isFinite(hls.liveSyncPosition)) element.currentTime = hls.liveSyncPosition!
+    pace.reset()
+    toLive()
     void play()
   } else {
     paused.value = true
@@ -349,6 +551,8 @@ function togglePlay() {
     }
     generation++
     setPlaying(false)
+    resume()
+    element.playbackRate = 1
     element.pause()
   }
 }
@@ -385,7 +589,8 @@ function setVolume(event: Event) {
 }
 function applyQuality(initial = false) {
   if (!hls || !hls.levels.length) return
-  const variants = hls.levels
+  const variants = lastLevels = hls.levels
+  if (initial && largerSlot.value) qualityGeometry.value++
   levels.value = variants.map((entry, index) => ({ index, name: entry.name || `${entry.height}p` }))
   let next = -1
   if (props.focused) {
@@ -396,10 +601,15 @@ function applyQuality(initial = false) {
     next = levels.value.findIndex(entry => entry.name === manual.value)
   }
   level.value = next
+  if (mode === 'low' && !props.focused && !initial) return
   hls.autoLevelCapping = -1
   if (initial || next < 0) hls.loadLevel = next
-  else if (hls.manualLevel !== next) hls.nextLevel = next
+  else if (hls.manualLevel !== next) {
+    excused = Math.max(excused, performance.now() + 3000)
+    hls.nextLevel = next
+  }
   cap(initial)
+  if (mode === 'linger') pin()
 }
 watch([manual, () => props.background, () => props.focused, () => props.patrol], () => {
   applyQuality()
@@ -417,28 +627,52 @@ function setLevel(index: number) {
     hls.currentLevel = level.value
   }
 }
-function goLive() {
-  if (video.value && hls && Number.isFinite(hls.liveSyncPosition)) video.value.currentTime = hls.liveSyncPosition!
+function toLive() {
+  const element = video.value
+  if (!element || !hls || held) return
+  const now = performance.now()
+  const ranges = element.buffered
+  const ahead = ranges.length ? ranges.end(ranges.length - 1) - element.currentTime : 0
+  const period = hls.latestLevelDetails?.averagetargetduration ?? 2
+  const base = tip ? SELECTED_FLOOR : UNSELECTED_FLOOR
+  const spare = paced() && !onBreak() ? pace.surplus(now, base, period) ?? ahead - pace.floor(base) - period : 0
+  const target = liveTarget(element.currentTime, spare, hls.liveSyncPosition,
+    tip ? finishedEnd(hls.latestLevelDetails?.fragments) : undefined, pace.floor(base))
+  if (target === undefined) return
+  excused = Math.max(excused, now + 1500)
+  pace.restart()
+  element.currentTime = target
 }
 
 onMounted(() => {
   streams.value++
-  observer = new ResizeObserver(resize)
+  unregisterQuality = registerQualityPicture(readPicture)
+  observer = new ResizeObserver(() => {
+    if (largerSlot.value && !zoomed.value) qualityGeometry.value++
+    else resize()
+  })
   observer.observe(video.value!.parentElement!)
   monitor = setInterval(checkProgress, 2000)
   reset()
 })
-watch([streams, zoomed, () => props.audio], resize)
+watch([streams, zoomed, largerSlot, () => props.audio], resize)
+watch(qualityGeometry, () => {
+  if (largerSlot.value && !zoomed.value) resize()
+}, { flush: 'post' })
+watch(() => props.background, () => {
+  if (largerSlot.value) qualityGeometry.value++
+})
 onBeforeUnmount(() => {
   emit('suspend', paused.value)
   streams.value--
+  unregisterQuality?.()
   observer.disconnect()
   clearTimeout(resizeTimer)
   clearInterval(monitor)
   clearInterval(ticker)
   stop()
 })
-watch(() => props.login, () => { silenced.value = false; stressedUntil = 0; paused.value = false; reset() })
+watch(() => props.login, () => { lastLevels = []; lastCap = -1; qualityGeometry.value++; silenced.value = false; stressedUntil = 0; paused.value = false; reset() })
 watch([() => playerPreferences.value.debug, streams], ([enabled]) => {
   clearInterval(ticker)
   debug.value = []
@@ -446,13 +680,13 @@ watch([() => playerPreferences.value.debug, streams], ([enabled]) => {
   void sample()
   ticker = setInterval(sample, 1000 * Math.max(1, Math.ceil(streams.value / 8)))
 }, { immediate: true })
-watch(() => props.login, () => { source = undefined; failure = ''; restarts = -1 }, { flush: 'sync' })
+watch(() => props.login, () => { source = undefined; failure = ''; restarts = -1; lowBlockedUntil = 0; pace.clear() }, { flush: 'sync' })
 </script>
 
 <template>
   <div class="hls-player" :class="status">
     <video :key="mediaKey" ref="video" playsinline :aria-label="t('Stream · {a}', { a: login })"
-      @playing="mediaEvent" @waiting="mediaEvent" @pause="mediaEvent" @seeking="mediaEvent"
+      @playing="mediaEvent" @waiting="mediaEvent" @pause="mediaEvent" @seeking="mediaEvent" @timeupdate="mediaEvent"
       @seeked="mediaEvent" @ended="mediaEvent" @error="mediaEvent"></video>
     <p v-if="status !== 'playing' && !paused" class="player-status" role="status">
       <span v-if="status === 'offline' || status === 'error'">
@@ -470,7 +704,7 @@ watch(() => props.login, () => { source = undefined; failure = ''; restarts = -1
         <input type="range" min="0" max="1" step="0.01" :value="audio.volume" :aria-valuetext="percentage" :aria-label="t('Volume')" @input="setVolume">
         <output>{{ percentage }}</output>
       </label>
-      <button type="button" class="live-edge" :title="t('Jump to live')" @click="goLive">{{ t('LIVE') }}</button>
+      <button type="button" class="live-edge" :title="t('Jump to live')" @click="toLive">{{ t('LIVE') }}</button>
       <QualityMenu v-if="levels.length" :levels="levels" :level="level" :disabled="focused || patrol"
         :title="focused && level >= 0 ? t('Highest quality') : t('Quality')" @choose="setLevel"/>
       <button type="button" :disabled="!focused" :title="zoomLabel" :aria-label="zoomLabel" @click="$emit('zoom')"><Shrink v-if="zoom" :size="16"/><Expand v-else :size="16"/></button>

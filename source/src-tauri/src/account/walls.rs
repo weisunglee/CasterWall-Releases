@@ -509,6 +509,25 @@ impl Bridge {
         !self.registry(|walls| walls.chat_selected(wall, login)) || crate::chat::detached(login)
     }
 
+    pub(super) fn stream_removed(
+        &self,
+        wall: u8,
+        channel: Option<&str>,
+        request: &crate::live_chat::Request,
+    ) -> bool {
+        let _write = self.wall_writes.lock().unwrap();
+        let session = self.session();
+        let Some(replies) =
+            self.registry(|walls| walls.stream_removed(wall, channel, &session, request))
+        else {
+            return false;
+        };
+        for (wall, script) in replies {
+            self.wall_script(wall, script);
+        }
+        true
+    }
+
     pub(super) fn chat_elsewhere(&self, wall: u8, login: &str) -> bool {
         self.registry(|walls| walls.chat_elsewhere(wall, login))
     }

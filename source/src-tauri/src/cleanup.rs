@@ -135,6 +135,7 @@ pub fn clear(base: &Path, current: &Path, cache: &Path) -> io::Result<()> {
         if !plain(dir, true)? {
             continue;
         }
+        crate::wall::clear_larger_slots(dir)?;
         for entry in saved::FILES.iter().filter(|entry| entry.cleared) {
             let file = dir.join(entry.name);
             let removable = match entry.valid {

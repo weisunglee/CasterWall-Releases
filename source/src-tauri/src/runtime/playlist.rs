@@ -81,7 +81,7 @@ pub struct Switch {
 
 #[derive(Default)]
 struct Kept {
-    full: HashMap<String, String>,
+    full: HashMap<(String, bool), String>,
     report: Vec<String>,
 }
 
@@ -521,9 +521,9 @@ impl Switch {
         let kept = session.state_mut::<Kept>();
         kept.report.clone_from(&answer.report);
         let (playlist, segments) = access.rewrite(text, |line| drop.contains(&line));
+        let flavor = (access.quality.to_owned(), access.low);
         if drop.is_empty() {
-            kept.full
-                .insert(access.quality.to_owned(), playlist.clone());
+            kept.full.insert(flavor.clone(), playlist.clone());
         }
         if drop.is_empty() || segments > 0 {
             return Ok(Served {
@@ -533,7 +533,7 @@ impl Switch {
             });
         }
         kept.full
-            .get(access.quality)
+            .get(&flavor)
             .cloned()
             .map(|playlist| Served {
                 playlist,

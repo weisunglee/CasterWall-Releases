@@ -63,6 +63,7 @@ Var RemoveCasterwallData
     RMDir /r "$LOCALAPPDATA\HannyaStudio\Casterwall\fonts"
     RMDir /r "$LOCALAPPDATA\HannyaStudio\Casterwall\logs"
     RMDir /r "$LOCALAPPDATA\HannyaStudio\Casterwall\chat-history"
+    RMDir /r "$LOCALAPPDATA\HannyaStudio\Casterwall\larger-slots"
     RMDir "$LOCALAPPDATA\HannyaStudio\Casterwall"
     RMDir "$LOCALAPPDATA\HannyaStudio"
   ${EndIf}

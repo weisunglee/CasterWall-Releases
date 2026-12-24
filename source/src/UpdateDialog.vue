@@ -114,11 +114,12 @@ onBeforeUnmount(() => {
   window.removeEventListener('cw-ready', startup)
   window.removeEventListener('cw-update', receive)
 })
-defineExpose({ open, show, release })
+const confirming = computed(() => phase.value === 'confirming')
+defineExpose({ open, show, release, confirming })
 </script>
 
 <template>
-  <aside v-if="!immersive && (installFailure || availableNotice || progressNotice)" class="update-notice"
+  <aside v-if="!immersive && (installFailure || availableNotice || progressNotice)" class="app-notice update-notice"
     :aria-label="t('Check for updates')">
     <CircleAlert v-if="installFailure" :size="16" aria-hidden="true"/>
     <Download v-else :size="16" aria-hidden="true"/>
@@ -179,7 +180,6 @@ defineExpose({ open, show, release })
 </template>
 
 <style scoped>
-.update-notice { position:fixed; right:8px; bottom:8px; z-index:8; display:flex; flex-wrap:wrap; gap:8px; align-items:center; max-width:calc(100% - 16px); padding:7px 8px 7px 14px; background:var(--toast-surface); color:var(--notification-text); border:1px solid var(--toast-border); border-radius:10px; font-size:14px; line-height:1.45; box-shadow:0 3px 12px var(--shadow-strong); }
 .update-notice > svg { flex:none; color:var(--accent); }
 .update-notice strong { color:inherit; }
 .update-notice button { font-family:inherit; font-size:inherit; line-height:inherit; border:0; border-radius:5px; }
@@ -187,14 +187,14 @@ defineExpose({ open, show, release })
 .failure-copy { max-width: min(230px, 100%); overflow-wrap:anywhere; }
 .retry { display:inline-flex; gap:5px; align-items:center; }
 .update-now:disabled { opacity:.65; }
-.dismiss { display:grid; place-items:center; width:25px; height:27px; padding:0; background:transparent; color:var(--muted); }
+.dismiss { margin-inline-start:auto; display:grid; place-items:center; width:25px; height:27px; padding:0; background:transparent; color:var(--muted); }
 .dismiss:hover { background:var(--control-hover); color:var(--text); }
 .progress-copy { width:min(230px, calc(100vw - 72px)); display:grid; gap:5px; }
 .progress-label { display:flex; justify-content:space-between; gap:8px; }
 .progress-label span { color:var(--muted); }
 .update-notice progress { height:8px; }
 
-dialog { width: min(440px, calc(100% - 32px)); overflow-wrap: anywhere; }
+dialog { pointer-events:auto; width: min(440px, calc(100% - 32px)); overflow-wrap: anywhere; }
 dialog:has(.notes) { width:min(600px,calc(100% - 32px)); }
 .versions { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; color:var(--muted); margin:10px 0 16px; font-size:14px; }
 h2 { font-size:15px; margin:0 0 8px; }

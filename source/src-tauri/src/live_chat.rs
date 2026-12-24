@@ -97,6 +97,11 @@ pub enum Request {
     Close {
         login: String,
     },
+    StreamRemoved {
+        login: String,
+        owner: String,
+        id: u32,
+    },
     WallChannel {
         login: String,
         add: bool,
@@ -172,6 +177,9 @@ impl Request {
             | Self::Close { login }
             | Self::WallChannel { login, .. }
             | Self::Mounted { login } => crate::chat::valid_login(login),
+            Self::StreamRemoved { login, owner, .. } => {
+                crate::chat::valid_login(login) && commands::id(owner)
+            }
             Self::Clips { login, ids } => {
                 crate::chat::valid_login(login)
                     && (1..=100).contains(&ids.len())
@@ -601,6 +609,40 @@ impl Drop for Chat {
     }
 }
 
+async fn prepare_join<T>(
+    log: &crate::app_log::AppLog,
+    stage: &'static str,
+    request: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    use crate::app_log::Level;
+    let started = Instant::now();
+    log.event(Level::Info, "chat", stage, None);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(65);
+    tokio::pin!(request);
+    let result = tokio::select! {
+        result = &mut request => result,
+        _ = tokio::time::sleep(Duration::from_secs(12)) => {
+            log.fields(Level::Warn, "chat", "join_still_waiting",
+                serde_json::json!({"stage":stage,"elapsed_ms":started.elapsed().as_millis() as u64}));
+            match tokio::time::timeout_at(deadline, request).await {
+                Ok(result) => result,
+                Err(_) => {
+                    log.fields(Level::Warn, "chat", "join_timed_out",
+                        serde_json::json!({"stage":stage,"elapsed_ms":started.elapsed().as_millis() as u64}));
+                    Err(Error::Network)
+                }
+            }
+        }
+    };
+    log.fields(
+        Level::Info,
+        "chat",
+        "join_stage_finished",
+        serde_json::json!({"stage":stage,"elapsed_ms":started.elapsed().as_millis() as u64}),
+    );
+    result
+}
+
 impl Chat {
     pub(crate) async fn shutdown_eventsub(&mut self) {
         if let Some(pool) = self.pool.take() {
@@ -807,7 +849,12 @@ impl Chat {
         ui.chat_state(&login, &snapshot.lock().unwrap());
         if !self.chat_authorized {
             let allowed = if self.denied.is_empty() {
-                api.chat_allowed(session).await
+                prepare_join(
+                    &ui.chat_diagnostics.log,
+                    "checking_chat_permission",
+                    api.chat_allowed(session),
+                )
+                .await
             } else {
                 Ok(false)
             };
@@ -847,7 +894,13 @@ impl Chat {
         snapshot.lock().unwrap().blocked = self.operations.blocked.clone();
         let broadcaster = match known {
             Some(id) => id,
-            None => match api.chat_broadcaster(session, &login).await {
+            None => match prepare_join(
+                &ui.chat_diagnostics.log,
+                "looking_up_broadcaster",
+                api.chat_broadcaster(session, &login),
+            )
+            .await
+            {
                 Ok(id) => id,
                 Err(_) => {
                     ui.chat_state(
@@ -874,6 +927,14 @@ impl Chat {
             room.load_recent();
             room.pin_session(session);
         }
+        let started = Instant::now();
+        let log = &ui.chat_diagnostics.log;
+        log.event(
+            crate::app_log::Level::Info,
+            "chat",
+            "updating_eventsub_plan",
+            None,
+        );
         self.refresh(session);
         {
             let mut rooms = ui.rooms.lock().unwrap();
@@ -884,6 +945,12 @@ impl Chat {
             .as_ref()
             .unwrap()
             .join(&login, &broadcaster, snapshot.clone());
+        log.event(
+            crate::app_log::Level::Info,
+            "chat",
+            "eventsub_plan_updated",
+            Some(("elapsed_ms", started.elapsed().as_millis() as u64)),
+        );
         if self
             .actor_name
             .as_ref()

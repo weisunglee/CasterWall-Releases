@@ -12,7 +12,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicI64, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -27,6 +27,11 @@ const PLAYLIST: &str = "application/vnd.apple.mpegurl";
 const SEGMENT: &str = "application/octet-stream";
 const SESSION_IDLE: Duration = Duration::from_secs(120);
 const MAX_SESSIONS: usize = 4096;
+const PREFETCH: &str = "#EXT-X-TWITCH-PREFETCH:";
+const AHEAD: &str = "ahead";
+const MAX_AHEAD: usize = 2;
+const BREAK: &str = "stitched-ad";
+const NO_CLOCK: i64 = i64::MIN;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
@@ -64,6 +69,7 @@ impl Session {
 #[derive(Default)]
 struct Trace {
     action: &'static str,
+    ahead: usize,
     segments: usize,
     sequence: Option<u64>,
     status: u16,
@@ -101,6 +107,7 @@ pub struct Access<'a> {
     hub: &'a Hub,
     pub login: &'a str,
     pub quality: &'a str,
+    pub low: bool,
 }
 
 impl Access<'_> {
@@ -114,7 +121,12 @@ impl Access<'_> {
     }
 
     pub fn rewrite(&self, playlist: &str, drop: impl Fn(usize) -> bool) -> (String, usize) {
-        rewrite(playlist, drop, |url| self.hub.segment_path(url))
+        rewrite(
+            playlist,
+            drop,
+            |name, url| self.hub.segment_path(name, url),
+            self.low,
+        )
     }
 }
 
@@ -128,6 +140,7 @@ pub struct Hub {
     gql: Gql,
     filter: Option<Arc<dyn Filter>>,
     epoch: AtomicU64,
+    clock: AtomicI64,
     sessions: Mutex<HashMap<String, SessionEntry>>,
 }
 
@@ -203,10 +216,28 @@ pub fn sequence(playlist: &str) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
+fn duration(extinf: &str) -> Option<(&str, f64)> {
+    let value = extinf.strip_prefix("#EXTINF:")?.split(',').next()?;
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        .map(|seconds| (value, seconds))
+}
+
+fn ahead(playlist: &str) -> usize {
+    let title = format!(",{AHEAD}");
+    playlist
+        .lines()
+        .filter(|line| line.starts_with("#EXTINF:") && line.ends_with(&title))
+        .count()
+}
+
 fn rewrite(
     playlist: &str,
     drop: impl Fn(usize) -> bool,
-    segment: impl Fn(&str) -> String,
+    segment: impl Fn(&str, &str) -> String,
+    low: bool,
 ) -> (String, usize) {
     let mut out: Vec<String> = Vec::new();
     let mut held: Vec<&str> = Vec::new();
@@ -215,33 +246,61 @@ fn rewrite(
     let mut ad = false;
     let mut kept = 0;
     let mut dropped_head = 0;
+    let mut removed = false;
+    let mut pending = None;
+    let mut length = None;
+    let mut prefetch: Vec<&str> = Vec::new();
+    let mut next: u64 = 0;
+    let mut target = None;
+    let mut longest: f64 = 0.0;
     for (number, line) in playlist.lines().map(str::trim).enumerate() {
-        if line.is_empty() || line.starts_with("#EXT-X-TWITCH-PREFETCH") {
+        if line.is_empty() {
             continue;
         }
-        if line.starts_with("#EXT-X-MEDIA-SEQUENCE:") {
+        if let Some(url) = line.strip_prefix(PREFETCH) {
+            if !low || drop(number) || !remote(url) {
+                removed = true;
+            } else {
+                prefetch.push(url);
+            }
+            continue;
+        }
+        if let Some(first) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             sequence = Some(out.len());
+            next = first.parse().unwrap_or(0);
+            out.push(line.to_owned());
+        } else if let Some(declared) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            target = declared.parse::<u64>().ok().map(|limit| (out.len(), limit));
             out.push(line.to_owned());
         } else if line.starts_with("#EXT-X-DATERANGE") {
-            if !drop(number) {
+            let cut = drop(number);
+            removed |= cut || line.contains(BREAK);
+            if !cut {
                 out.push(line.to_owned());
             }
         } else if line == "#EXT-X-DISCONTINUITY" {
             discontinuity = true;
+            prefetch.clear();
         } else if line.starts_with("#EXTINF") {
             ad = drop(number);
+            removed |= ad;
+            pending = duration(line);
+            prefetch.clear();
             held.push(line);
         } else if line.starts_with("#EXT-X-PROGRAM-DATE-TIME") {
             held.push(line);
         } else if let Some(map) = line.strip_prefix("#EXT-X-MAP:") {
             if let Some(url) = attribute(map, "URI").filter(|url| remote(url)) {
-                out.push(format!("#EXT-X-MAP:URI=\"{}\"", segment(url)));
+                out.push(format!("#EXT-X-MAP:URI=\"{}\"", segment("map", url)));
             }
         } else if line.starts_with('#') {
             out.push(line.to_owned());
         } else {
+            let name = next.to_string();
+            next += 1;
             if ad {
                 held.clear();
+                length = None;
                 if kept == 0 {
                     dropped_head += 1;
                 }
@@ -250,10 +309,13 @@ fn rewrite(
                     out.push("#EXT-X-DISCONTINUITY".into());
                 }
                 out.extend(held.drain(..).map(str::to_owned));
-                out.push(segment(line));
+                out.push(segment(&name, line));
                 kept += 1;
+                length = pending.take();
+                longest = longest.max(length.map_or(f64::INFINITY, |(_, seconds)| seconds));
             } else {
                 held.clear();
+                length = None;
             }
             ad = false;
         }
@@ -261,6 +323,19 @@ fn rewrite(
     if let Some(index) = sequence.filter(|_| dropped_head > 0) {
         if let Ok(first) = out[index]["#EXT-X-MEDIA-SEQUENCE:".len()..].parse::<u64>() {
             out[index] = format!("#EXT-X-MEDIA-SEQUENCE:{}", first + dropped_head);
+        }
+    }
+    if let Some((index, limit)) = target.filter(|_| kept > 0) {
+        let needed = longest.ceil();
+        if needed >= 1.0 && needed < limit as f64 {
+            out[index] = format!("#EXT-X-TARGETDURATION:{needed}");
+        }
+    }
+    if let Some((length, _)) = length.filter(|_| !removed && !discontinuity) {
+        for url in prefetch.into_iter().take(MAX_AHEAD) {
+            out.push(format!("#EXTINF:{length},{AHEAD}"));
+            out.push(segment(&next.to_string(), url));
+            next += 1;
         }
     }
     out.push(String::new());
@@ -299,6 +374,7 @@ impl Hub {
             gql,
             filter,
             epoch: Default::default(),
+            clock: AtomicI64::new(NO_CLOCK),
             sessions: Default::default(),
         })
     }
@@ -319,9 +395,9 @@ impl Hub {
             .collect()
     }
 
-    fn segment_path(&self, url: &str) -> String {
+    fn segment_path(&self, name: &str, url: &str) -> String {
         format!(
-            "{}seg/{}/{}",
+            "{}seg/{name}?{}/{}",
             self.base(),
             self.sign(url),
             URL_SAFE_NO_PAD.encode(url)
@@ -363,7 +439,11 @@ impl Hub {
     }
 
     async fn open(&self, login: &str, source: &Source) -> Result<Vec<Variant>, Fault> {
-        let found = variants(&self.gql.master(login, (&source.0, &source.1)).await?);
+        let master = self.gql.master(login, (&source.0, &source.1)).await?;
+        if let Some(clock) = master.clock {
+            self.clock.store(clock, Ordering::Relaxed);
+        }
+        let found = variants(&master.playlist);
         if found.is_empty() {
             Err(Fault::Invalid)
         } else {
@@ -380,6 +460,7 @@ impl Hub {
             hub: self,
             login,
             quality: "",
+            low: false,
         };
         let opened = match &self.filter {
             Some(filter) => filter.open(access).await,
@@ -402,15 +483,22 @@ impl Hub {
         self.gql.playlist(&variant.url).await
     }
 
-    async fn media(&self, login: &str, key: &str, quality: &str) -> Result<String, StatusCode> {
+    async fn media(
+        &self,
+        login: &str,
+        key: &str,
+        quality: &str,
+        low: bool,
+    ) -> Result<String, StatusCode> {
         let session = self
             .session(key, true)
             .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         let mut session = session.lock().await;
-        let result = self.serve(&mut session, login, quality).await;
+        let result = self.serve(&mut session, login, quality, low).await;
         match &result {
             Ok((playlist, segments, action)) => {
                 session.trace.action = action;
+                session.trace.ahead = ahead(playlist);
                 session.trace.segments = *segments;
                 session.trace.sequence = sequence(playlist);
                 session.trace.status = StatusCode::OK.as_u16();
@@ -428,12 +516,13 @@ impl Hub {
         session: &mut Session,
         login: &str,
         quality: &str,
+        low: bool,
     ) -> Result<(String, usize, &'static str), StatusCode> {
-        let direct = |url: &str| self.segment_path(url);
         let access = Access {
             hub: self,
             login,
             quality,
+            low,
         };
         let mut current = match &session.opened {
             Some(opened) => access.fetch(&opened.variants).await,
@@ -456,7 +545,7 @@ impl Hub {
         }
         let current = current.map_err(failure)?;
         let Some(filter) = &self.filter else {
-            let (raw, kept) = rewrite(&current, |_| false, direct);
+            let (raw, kept) = access.rewrite(&current, |_| false);
             return Ok((raw, kept, "passthrough"));
         };
         let served = filter.serve(access, session, current).await?;
@@ -496,6 +585,13 @@ impl Hub {
                     .map_or(0, |opened| opened.variants.len())),
             ),
             ("segments", serde_json::json!(trace.segments)),
+            ("ahead", serde_json::json!(trace.ahead)),
+            (
+                "clock",
+                serde_json::json!(
+                    Some(self.clock.load(Ordering::Relaxed)).filter(|clock| *clock != NO_CLOCK)
+                ),
+            ),
             ("sequence", serde_json::json!(trace.sequence)),
             ("status", serde_json::json!(trace.status)),
         ] {
@@ -524,14 +620,19 @@ impl Hub {
     }
 
     pub async fn respond(&self, method: &Method, rest: &str) -> Response<Body> {
+        let (rest, query) = match rest.split_once('?') {
+            Some((rest, query)) => (rest, Some(query)),
+            None => (rest, None),
+        };
         let mut parts = rest.split('/');
         let authorized = parts.next() == Some(&self.secret);
         let route = (parts.next(), parts.next(), parts.next(), parts.next());
         let result = match route {
             _ if !authorized || method != Method::GET => Err(StatusCode::NOT_FOUND),
-            (Some("seg"), Some(signature), Some(encoded), None) => {
+            (Some("seg"), Some(_), None, None) => {
+                let (signature, encoded) = query.and_then(|query| query.split_once('/')).unzip();
                 return self
-                    .segment(signature, encoded)
+                    .segment(signature.unwrap_or_default(), encoded.unwrap_or_default())
                     .await
                     .unwrap_or_else(|status| reply(status, "text/plain", Body::empty()));
             }
@@ -550,7 +651,9 @@ impl Hub {
                 }
                 match file.strip_suffix(".m3u8") {
                     Some("master") => self.master(login, &key).await,
-                    Some(quality) if identifier(quality) => self.media(login, &key, quality).await,
+                    Some(quality) if identifier(quality) => {
+                        self.media(login, &key, quality, query == Some("low")).await
+                    }
                     _ => Err(StatusCode::NOT_FOUND),
                 }
             }
