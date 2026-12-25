@@ -23,6 +23,10 @@ CasterWall 與 Twitch 無關，也未獲 Twitch 背書。
 
 [原始碼](source/) | [GPL-3.0-only 授權條款](LICENSE) | [外掛下載](https://github.com/weisunglee/CasterWall-Plugins/releases) | [外掛原始碼](https://github.com/weisunglee/CasterWall-Plugins)
 
+## 效能
+
+請看 [CasterWall、MultiTwitch 和 ViewGrid 同時播放 4 個直播的效能測試](benchmarks/4-streams/README.zh-TW.md)。
+
 ## 下載
 
 到 [GitHub 最新版本](https://github.com/weisunglee/CasterWall-Releases/releases/latest)，依你的電腦下載對應的檔案：

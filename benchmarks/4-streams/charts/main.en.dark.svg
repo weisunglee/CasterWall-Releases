@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="512" viewBox="0 0 480 512" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif"><rect width="480" height="512" fill="#0d1117"/><text x="8.0" y="26.0" font-size="16" fill="#f0f6fc" text-anchor="start" font-weight="600">CPU, % of one core</text>
+<path d="M172.0 38V214" stroke="#2a313c"/>
+<path d="M235.0 38V214" stroke="#2a313c"/>
+<path d="M298.0 38V214" stroke="#2a313c"/>
+<path d="M361.0 38V214" stroke="#2a313c"/>
+<path d="M424.0 38V214" stroke="#2a313c"/>
+<text x="8.0" y="54.0" font-size="14" fill="#9198a1" text-anchor="start" font-weight="400">Without chat</text>
+<text x="16.0" y="82.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall</text>
+<path d="M172 67H253.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="257.7" cy="70.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="258.3" cy="77.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="252.6" cy="84.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="82.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">27.2</text>
+<text x="16.0" y="114.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, Chrome</text>
+<path d="M172 99H354.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="358.8" cy="102.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="361.3" cy="109.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="349.0" cy="116.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="114.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">59.3</text>
+<text x="8.0" y="142.0" font-size="14" fill="#9198a1" text-anchor="start" font-weight="400">With chat</text>
+<text x="16.0" y="170.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall</text>
+<path d="M172 155H279.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="300.8" cy="158.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="283.5" cy="165.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="276.3" cy="172.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="170.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">35.4</text>
+<text x="16.0" y="202.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, Chrome</text>
+<path d="M172 187H370.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="369.5" cy="190.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="394.4" cy="197.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="374.2" cy="204.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="202.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">64.2</text>
+<text x="172.0" y="231.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">0</text>
+<text x="235.0" y="231.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">20</text>
+<text x="298.0" y="231.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">40</text>
+<text x="361.0" y="231.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">60</text>
+<text x="424.0" y="231.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">80</text>
+<text x="8.0" y="266.0" font-size="16" fill="#f0f6fc" text-anchor="start" font-weight="600">Memory, MB</text>
+<path d="M172.0 278V454" stroke="#2a313c"/>
+<path d="M235.0 278V454" stroke="#2a313c"/>
+<path d="M298.0 278V454" stroke="#2a313c"/>
+<path d="M361.0 278V454" stroke="#2a313c"/>
+<path d="M424.0 278V454" stroke="#2a313c"/>
+<text x="8.0" y="294.0" font-size="14" fill="#9198a1" text-anchor="start" font-weight="400">Without chat</text>
+<text x="16.0" y="322.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall</text>
+<path d="M172 307H200.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="205.1" cy="310.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="204.3" cy="317.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="204.4" cy="324.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="322.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">257</text>
+<text x="16.0" y="354.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, Chrome</text>
+<path d="M172 339H305.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="309.2" cy="342.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="310.1" cy="349.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="309.5" cy="356.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="354.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1,091</text>
+<text x="8.0" y="382.0" font-size="14" fill="#9198a1" text-anchor="start" font-weight="400">With chat</text>
+<text x="16.0" y="410.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall</text>
+<path d="M172 395H229.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="235.6" cy="398.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="233.4" cy="405.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="229.5" cy="412.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="410.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">487</text>
+<text x="16.0" y="442.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, Chrome</text>
+<path d="M172 427H385.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="406.0" cy="430.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="389.6" cy="437.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="371.7" cy="444.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="442.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1,727</text>
+<text x="172.0" y="471.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">0</text>
+<text x="235.0" y="471.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">500</text>
+<text x="298.0" y="471.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">1,000</text>
+<text x="361.0" y="471.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">1,500</text>
+<text x="424.0" y="471.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">2,000</text>
+<text x="8.0" y="500.0" font-size="13" fill="#9198a1" text-anchor="start" font-weight="400">Bar and number: median. Dots: single runs.</text></svg>

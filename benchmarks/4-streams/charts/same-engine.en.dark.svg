@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="416" viewBox="0 0 480 416" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif"><rect width="480" height="416" fill="#0d1117"/><text x="8.0" y="26.0" font-size="16" fill="#f0f6fc" text-anchor="start" font-weight="600">Decoded picture, million pixels per second</text>
+<path d="M172.0 38V166" stroke="#2a313c"/>
+<path d="M222.4 38V166" stroke="#2a313c"/>
+<path d="M272.8 38V166" stroke="#2a313c"/>
+<path d="M323.2 38V166" stroke="#2a313c"/>
+<path d="M373.6 38V166" stroke="#2a313c"/>
+<path d="M424.0 38V166" stroke="#2a313c"/>
+<text x="16.0" y="58.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall, built-in</text>
+<path d="M172 43H330.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="334.4" cy="46.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="334.7" cy="53.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="334.7" cy="60.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="58.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">161.4</text>
+<text x="16.0" y="90.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall, official</text>
+<path d="M172 75H390.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="394.6" cy="81.5" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="395.1" cy="88.5" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="90.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">221.1</text>
+<text x="16.0" y="122.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, WebKit</text>
+<path d="M172 107H391.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="395.1" cy="117.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="122.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">221.3</text>
+<text x="16.0" y="154.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">ViewGrid, WebKit</text>
+<path d="M172 139H391.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="395.2" cy="149.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="154.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">221.4</text>
+<text x="172.0" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">0</text>
+<text x="222.4" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">50</text>
+<text x="272.8" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">100</text>
+<text x="323.2" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">150</text>
+<text x="373.6" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">200</text>
+<text x="424.0" y="183.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">250</text>
+<text x="8.0" y="218.0" font-size="16" fill="#f0f6fc" text-anchor="start" font-weight="600">CPU time per million decoded pixels, ms</text>
+<path d="M172.0 230V358" stroke="#2a313c"/>
+<path d="M235.0 230V358" stroke="#2a313c"/>
+<path d="M298.0 230V358" stroke="#2a313c"/>
+<path d="M361.0 230V358" stroke="#2a313c"/>
+<path d="M424.0 230V358" stroke="#2a313c"/>
+<text x="16.0" y="250.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall, built-in</text>
+<path d="M172 235H380.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="384.7" cy="238.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="385.9" cy="245.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="371.8" cy="252.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="250.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1.69</text>
+<text x="16.0" y="282.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">CasterWall, official</text>
+<path d="M172 267H377.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="384.8" cy="273.5" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<circle cx="378.1" cy="280.5" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="282.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1.66</text>
+<text x="16.0" y="314.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">MultiTwitch, WebKit</text>
+<path d="M172 299H377.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="381.5" cy="309.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="314.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1.66</text>
+<text x="16.0" y="346.0" font-size="15" fill="#f0f6fc" text-anchor="start" font-weight="400">ViewGrid, WebKit</text>
+<path d="M172 331H383.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#173f73"/>
+<circle cx="387.1" cy="341.0" r="4" fill="#519ced" stroke="#0d1117" stroke-width="1.5"/>
+<text x="472.0" y="346.0" font-size="15" fill="#f0f6fc" text-anchor="end" font-weight="600">1.71</text>
+<text x="172.0" y="375.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">0.0</text>
+<text x="235.0" y="375.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">0.5</text>
+<text x="298.0" y="375.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">1.0</text>
+<text x="361.0" y="375.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">1.5</text>
+<text x="424.0" y="375.0" font-size="13" fill="#9198a1" text-anchor="middle" font-weight="400">2.0</text>
+<text x="8.0" y="404.0" font-size="13" fill="#9198a1" text-anchor="start" font-weight="400">Bar and number: median. Dots: single runs.</text></svg>

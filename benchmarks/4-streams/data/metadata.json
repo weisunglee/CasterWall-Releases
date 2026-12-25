@@ -1,0 +1,1841 @@
+{
+ "title": "Performance with 4 streams: CasterWall, MultiTwitch and ViewGrid",
+ "dates": {
+  "main": [
+   "2026-12-25"
+  ],
+  "supplement": [
+   "2026-12-25",
+   "2026-12-26"
+  ]
+ },
+ "madeBy": "The developer of CasterWall",
+ "machine": {
+  "chip": "Apple M5 Max",
+  "cores": 18,
+  "memoryGB": 128,
+  "display": {
+   "width": 2560,
+   "height": 1440,
+   "scale": 1,
+   "refreshHz": 144,
+   "displays": 1
+  },
+  "window": {
+   "x": 0,
+   "y": 30,
+   "width": 1920,
+   "height": 979
+  }
+ },
+ "versions": {
+  "macOS": "27.2.1 (26B131)",
+  "webkit": "22625.2.8.11.9",
+  "chrome": "159.0.8154.113",
+  "casterwall": "0.7.5, built from source with a test change that keeps it off the developer's data and credentials",
+  "multitwitch": "website on the test days",
+  "viewgrid": "website on the test days"
+ },
+ "settings": {
+  "channelRule": [
+   "Take the live channels in the order of the public Twitch directory sorted by viewers, at the start of the round.",
+   "Skip a channel that is not a live broadcast, is flagged as mature, or carries any content classification label.",
+   "Skip a channel whose master playlist has fewer than 4 video qualities, or none of 480 lines or less.",
+   "The directory gives 30 channels at a time. If too few of them pass, continue with the first 30 channels of each of the 12 most watched categories, merged and sorted by viewers.",
+   "Use the first N channels left. All setups of a round use the same channels in the same order."
+  ],
+  "warmUpSeconds": 60,
+  "windowSeconds": 120,
+  "coolDownSeconds": 20,
+  "repeatsOfFailedRuns": 2,
+  "backgroundLimitPercentOfOneCore": 100,
+  "adLimitPercentOfStreamTime": 5,
+  "extraWaitForAdFreeStartSeconds": 180
+ },
+ "notes": [
+  "ViewGrid was signed in with a free account. CasterWall and MultiTwitch were not signed in, and no product was signed in to Twitch.",
+  "The WKWebView runs of MultiTwitch and ViewGrid use a plain test window and are a control with the same web engine as CasterWall. Chrome is the main comparison.",
+  "The official Twitch player sometimes did not start or stayed paused in WKWebView. This happened with MultiTwitch and ViewGrid in the plain test window and with the official player inside CasterWall. For MultiTwitch and ViewGrid it is not counted as a fault of these products. The cause is not established.",
+  "A run with a stopped stream never counts as low CPU use. Its CPU value is in the data only because every run is in the data.",
+  "The products choose their own picture quality and stream size. Compare CPU together with decoded megapixels and stream size.",
+  "Load of the graphics hardware was not measured reliably and is left out.",
+  "The channels are not listed. Viewers, chat messages and game categories are given as totals or groups over the streams.",
+  "All categories except Just Chatting are grouped as Other categories, so that channels cannot be identified."
+ ],
+ "sessions": {
+  "main": {
+   "counts": {
+    "accepted": 20,
+    "rejected": 33,
+    "superseded": 54,
+    "incomplete": 0
+   },
+   "notes": [
+    "The notice that ViewGrid shows to signed-in users after two minutes was not dismissed. In Chrome it made the Twitch player pause two of the four streams in every ViewGrid run of the final channel sets."
+   ],
+   "changes": [
+    {
+     "minutesSinceFirstRun": 245,
+     "madeAfterResultsExisted": true,
+     "change": "A round restarts whenever a channel is offline, without a limit; channels are also checked before each run; runs with an offline channel are neither attempts nor failures of the product. Round 1 is measured again for every setup.",
+     "reason": "The old limit of two restarts let round 1 continue with offline channels. It rejected runs of MultiTwitch and ViewGrid and reduced their later attempts. The old rule favoured CasterWall.",
+     "superseded": [
+      "04-r1-casterwall-builtin-nochat-a1",
+      "04-r1-casterwall-builtin-chat-a1",
+      "04-r1-multitwitch-webkit-chat-a1",
+      "04-r1-casterwall-builtin-nochat-a11",
+      "04-r1-casterwall-builtin-chat-a11",
+      "04-r1-multitwitch-webkit-chat-a11",
+      "04-r1-multitwitch-webkit-nochat-a11",
+      "04-r1-multitwitch-webkit-nochat-a12",
+      "04-r1-multitwitch-webkit-nochat-a13",
+      "04-r1-multitwitch-chrome-nochat-a11",
+      "04-r1-multitwitch-chrome-chat-a11",
+      "04-r1-viewgrid-webkit-chat-a11",
+      "04-r1-viewgrid-webkit-chat-a12",
+      "04-r1-viewgrid-webkit-chat-a13",
+      "04-r1-viewgrid-webkit-nochat-a11",
+      "04-r1-viewgrid-chrome-nochat-a11",
+      "04-r1-viewgrid-chrome-nochat-a12",
+      "04-r1-viewgrid-chrome-nochat-a13",
+      "04-r1-viewgrid-chrome-chat-a11",
+      "04-r1-casterwall-builtin-nochat-a21",
+      "04-r1-casterwall-builtin-chat-a21",
+      "04-r1-multitwitch-webkit-chat-a21",
+      "04-r1-multitwitch-webkit-chat-a22",
+      "04-r1-multitwitch-webkit-chat-a23",
+      "04-r1-multitwitch-webkit-nochat-a21",
+      "04-r1-multitwitch-chrome-nochat-a21",
+      "04-r1-multitwitch-chrome-nochat-a22",
+      "04-r1-multitwitch-chrome-nochat-a23",
+      "04-r1-multitwitch-chrome-chat-a21",
+      "04-r1-multitwitch-chrome-chat-a22",
+      "04-r1-multitwitch-chrome-chat-a23",
+      "04-r1-viewgrid-webkit-chat-a21",
+      "04-r1-viewgrid-webkit-nochat-a21",
+      "04-r1-viewgrid-webkit-nochat-a22",
+      "04-r1-viewgrid-webkit-nochat-a23",
+      "04-r1-viewgrid-chrome-nochat-a21",
+      "04-r1-viewgrid-chrome-chat-a21",
+      "04-r1-viewgrid-chrome-chat-a22",
+      "04-r1-viewgrid-chrome-chat-a23"
+     ],
+     "offlineStreamSeenInPlayer": {
+      "04-r1-multitwitch-chrome-nochat-a21": [
+       "Stream 2"
+      ],
+      "04-r1-multitwitch-chrome-nochat-a22": [
+       "Stream 2"
+      ],
+      "04-r1-multitwitch-chrome-nochat-a23": [
+       "Stream 2"
+      ],
+      "04-r1-multitwitch-chrome-chat-a21": [
+       "Stream 2"
+      ],
+      "04-r1-multitwitch-chrome-chat-a22": [
+       "Stream 2"
+      ],
+      "04-r1-multitwitch-chrome-chat-a23": [
+       "Stream 2"
+      ],
+      "04-r1-viewgrid-webkit-chat-a21": [
+       "Stream 2"
+      ],
+      "04-r1-viewgrid-webkit-nochat-a21": [
+       "Stream 2"
+      ],
+      "04-r1-viewgrid-webkit-nochat-a22": [
+       "Stream 2"
+      ],
+      "04-r1-viewgrid-webkit-nochat-a23": [
+       "Stream 2",
+       "Stream 3"
+      ],
+      "04-r1-viewgrid-chrome-nochat-a21": [
+       "Stream 2",
+       "Stream 3"
+      ],
+      "04-r1-viewgrid-chrome-chat-a21": [
+       "Stream 2",
+       "Stream 3"
+      ],
+      "04-r1-viewgrid-chrome-chat-a22": [
+       "Stream 2",
+       "Stream 3"
+      ],
+      "04-r1-viewgrid-chrome-chat-a23": [
+       "Stream 2",
+       "Stream 3"
+      ]
+     }
+    },
+    {
+     "minutesSinceFirstRun": 407,
+     "change": "pause",
+     "pauseMinutes": 126,
+     "note": "Round 1 was complete and stays. Round 2 started again with new channels, and its earlier runs are superseded."
+    },
+    {
+     "minutesSinceFirstRun": 534,
+     "change": "pause",
+     "pauseMinutes": 4,
+     "note": "The check before measuring had failed. No measured run had started."
+    },
+    {
+     "minutesSinceFirstRun": 549,
+     "change": "pause",
+     "pauseMinutes": 1,
+     "note": "The check before measuring had failed. One of four ViewGrid streams in WKWebView without chat never started in two attempts. The cause is not established. No measured run had started."
+    },
+    {
+     "minutesSinceFirstRun": 551,
+     "change": "smoke check exception",
+     "made": "after round 1 was complete and before any run of rounds 2 or 3 that counts",
+     "text": "In the WKWebView test window, a MultiTwitch or ViewGrid stream that never starts is logged with product, setup, channel and the note never started, cause not established, instead of ending the session, as long as another stream of the setup played. Chrome and CasterWall setups keep the strict check. The rules for measured runs do not change.",
+     "reason": "One ViewGrid stream never loaded in two attempts and the session ended before any measured run."
+    },
+    {
+     "minutesSinceFirstRun": 551,
+     "change": "time limit",
+     "made": "after round 1 was complete and before any run of rounds 2 or 3 that counts",
+     "text": "Up to 120 minutes more than the 6 hours, only to complete round 3. Round 3 does not start if it clearly cannot finish within that.",
+     "reason": "Smoke checks and repeated rounds had used most of the time."
+    },
+    {
+     "minutesSinceFirstRun": 737,
+     "change": "pause",
+     "pauseMinutes": 0,
+     "note": "The 6-hour limit was reached. Continued with the extension above."
+    }
+   ],
+   "order": [
+    {
+     "repeat": 1,
+     "count": 4,
+     "order": [
+      "casterwall-builtin-nochat",
+      "casterwall-builtin-chat",
+      "multitwitch-webkit-chat",
+      "multitwitch-webkit-nochat",
+      "multitwitch-chrome-nochat",
+      "multitwitch-chrome-chat",
+      "viewgrid-webkit-chat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-chrome-nochat",
+      "viewgrid-chrome-chat",
+      "casterwall-official-nochat"
+     ]
+    },
+    {
+     "repeat": 2,
+     "count": 4,
+     "order": [
+      "multitwitch-webkit-nochat",
+      "multitwitch-webkit-chat",
+      "multitwitch-chrome-chat",
+      "multitwitch-chrome-nochat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-webkit-chat",
+      "viewgrid-chrome-chat",
+      "viewgrid-chrome-nochat",
+      "casterwall-official-nochat",
+      "casterwall-builtin-chat",
+      "casterwall-builtin-nochat"
+     ]
+    },
+    {
+     "repeat": 3,
+     "count": 4,
+     "order": [
+      "multitwitch-chrome-nochat",
+      "multitwitch-chrome-chat",
+      "viewgrid-webkit-chat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-chrome-nochat",
+      "viewgrid-chrome-chat",
+      "casterwall-official-nochat",
+      "casterwall-builtin-nochat",
+      "casterwall-builtin-chat",
+      "multitwitch-webkit-chat",
+      "multitwitch-webkit-nochat"
+     ]
+    }
+   ],
+   "rounds": [
+    {
+     "repeat": 1,
+     "count": 4,
+     "restart": 4,
+     "startedMinutesSinceFirstRun": 291,
+     "finishedMinutesSinceFirstRun": 374,
+     "finished": true,
+     "viewersStart": 118816,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 4
+      }
+     ],
+     "viewersEnd": 132745,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 4
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 291,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "mature flag or content label": 3
+      }
+     }
+    },
+    {
+     "repeat": 2,
+     "count": 4,
+     "restart": 1,
+     "startedMinutesSinceFirstRun": 558,
+     "finishedMinutesSinceFirstRun": 690,
+     "finished": true,
+     "viewersStart": 111757,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 3
+      },
+      {
+       "category": "Other categories",
+       "streams": 1
+      }
+     ],
+     "viewersEnd": 113126,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 3
+      },
+      {
+       "category": "Other categories",
+       "streams": 1
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 558,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "too few transcoded qualities": 1,
+       "mature flag or content label": 1
+      }
+     }
+    },
+    {
+     "repeat": 3,
+     "count": 4,
+     "restart": 0,
+     "startedMinutesSinceFirstRun": 690,
+     "finishedMinutesSinceFirstRun": 757,
+     "finished": true,
+     "viewersStart": 115741,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 3
+      },
+      {
+       "category": "Other categories",
+       "streams": 1
+      }
+     ],
+     "viewersEnd": 113403,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 3
+      },
+      {
+       "category": "Other categories",
+       "streams": 1
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 690,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "too few transcoded qualities": 1,
+       "mature flag or content label": 1
+      }
+     }
+    }
+   ],
+   "smokeChecks": [
+    {
+     "minutesSinceFirstRun": -7,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -7,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -6,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -6,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -5,
+     "setup": "multitwitch-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -4,
+     "setup": "multitwitch-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -4,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -3,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -3,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -2,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 246,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 247,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 247,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 248,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 249,
+     "setup": "multitwitch-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 250,
+     "setup": "multitwitch-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 250,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 251,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 252,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 252,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 533,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 534,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": false,
+     "problems": [
+      "window covered"
+     ],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 534,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 2,
+     "passed": false,
+     "problems": [
+      "window covered"
+     ],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 539,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 539,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 540,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 540,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 542,
+     "setup": "multitwitch-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 543,
+     "setup": "multitwitch-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 544,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 544,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 546,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 3,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 548,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": false,
+     "problems": [
+      "one stream did not play"
+     ],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 549,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 2,
+     "passed": false,
+     "problems": [
+      "one stream did not play"
+     ],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 551,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 551,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 552,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 552,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 554,
+     "setup": "multitwitch-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 555,
+     "setup": "multitwitch-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 1,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 556,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 556,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 557,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 558,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 738,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 738,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 739,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 739,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 740,
+     "setup": "multitwitch-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 740,
+     "setup": "multitwitch-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 741,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 742,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 742,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 743,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    }
+   ],
+   "channelChoices": [
+    {
+     "minutesSinceFirstRun": -2,
+     "repeat": 1,
+     "restart": 0
+    },
+    {
+     "minutesSinceFirstRun": 14,
+     "repeat": 1,
+     "restart": 1
+    },
+    {
+     "minutesSinceFirstRun": 92,
+     "repeat": 1,
+     "restart": 2
+    },
+    {
+     "minutesSinceFirstRun": 252,
+     "repeat": 1,
+     "restart": 3
+    },
+    {
+     "minutesSinceFirstRun": 291,
+     "repeat": 1,
+     "restart": 4
+    },
+    {
+     "minutesSinceFirstRun": 374,
+     "repeat": 2,
+     "restart": 0
+    },
+    {
+     "minutesSinceFirstRun": 558,
+     "repeat": 2,
+     "restart": 1
+    },
+    {
+     "minutesSinceFirstRun": 690,
+     "repeat": 3,
+     "restart": 0
+    }
+   ],
+   "idleBaselines": [
+    {
+     "minutesSinceFirstRun": 0,
+     "name": "04-r1-idle-0",
+     "cpuPercentOfOneCore": 21.2,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 16,
+     "name": "04-r1-idle-1",
+     "cpuPercentOfOneCore": 22.2,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 94,
+     "name": "04-r1-idle-2",
+     "cpuPercentOfOneCore": 23.3,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 254,
+     "name": "04-r1-idle-3",
+     "cpuPercentOfOneCore": 21.7,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 293,
+     "name": "04-r1-idle-4",
+     "cpuPercentOfOneCore": 20,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 376,
+     "name": "04-r2-idle-0",
+     "cpuPercentOfOneCore": 20.3,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 560,
+     "name": "04-r2-idle-1",
+     "cpuPercentOfOneCore": 36.9,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 692,
+     "name": "04-r3-idle-0",
+     "cpuPercentOfOneCore": 32.2,
+     "usable": true
+    }
+   ]
+  },
+  "supplement": {
+   "counts": {
+    "accepted": 19,
+    "rejected": 15,
+    "superseded": 35,
+    "incomplete": 0
+   },
+   "notes": [
+    "All three rounds are complete. ViewGrid in Chrome with chat has two accepted runs, and ViewGrid in WKWebView has one without and one with chat. All other setups have three.",
+    "The ViewGrid notice was dismissed with its own button in a separate load before the session. It appeared in no run. A run with it would be rejected.",
+    "A setup whose streams stopped in all three attempts of a round gets one attempt in later rounds.",
+    "Idle baselines marked as not usable were disturbed by other software."
+   ],
+   "changes": [
+    {
+     "minutesSinceFirstRun": -13,
+     "change": "supplementary session",
+     "made": "before any result of this session existed",
+     "text": "ViewGrid in Chrome is compared only within this session, with the CasterWall and MultiTwitch runs of the same round. The two sessions are never pooled, and both are published.",
+     "reason": "In session 1 a notice of ViewGrid made the Twitch player pause two of four streams in Chrome."
+    },
+    {
+     "minutesSinceFirstRun": -13,
+     "change": "ViewGrid notice dismissed",
+     "made": "before any result of this session existed",
+     "text": "The notice is dismissed with its own button in a separate load before the session, in both ViewGrid profiles. No channel is followed. A run in which it still appears is rejected.",
+     "reason": "A signed-in Chrome user who has not dismissed the notice would see the bottom row pause."
+    },
+    {
+     "minutesSinceFirstRun": 34,
+     "change": "pause",
+     "pauseMinutes": 11.6,
+     "note": "Rules unchanged."
+    },
+    {
+     "minutesSinceFirstRun": 228,
+     "change": "pause",
+     "pauseMinutes": 233,
+     "note": "The limit of 3 hours was reached. Round 1 was complete and stays. Round 2 started again with new channels, and its earlier runs are superseded.",
+     "rule": "Rounds 2 and 3 got a new limit of 3 hours, set before any run of them that counts. No other rule changed."
+    }
+   ],
+   "order": [
+    {
+     "repeat": 1,
+     "count": 4,
+     "order": [
+      "casterwall-builtin-nochat",
+      "casterwall-builtin-chat",
+      "multitwitch-chrome-nochat",
+      "multitwitch-chrome-chat",
+      "viewgrid-webkit-chat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-chrome-nochat",
+      "viewgrid-chrome-chat"
+     ]
+    },
+    {
+     "repeat": 2,
+     "count": 4,
+     "order": [
+      "multitwitch-chrome-chat",
+      "multitwitch-chrome-nochat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-webkit-chat",
+      "viewgrid-chrome-chat",
+      "viewgrid-chrome-nochat",
+      "casterwall-builtin-chat",
+      "casterwall-builtin-nochat"
+     ]
+    },
+    {
+     "repeat": 3,
+     "count": 4,
+     "order": [
+      "viewgrid-webkit-chat",
+      "viewgrid-webkit-nochat",
+      "viewgrid-chrome-nochat",
+      "viewgrid-chrome-chat",
+      "casterwall-builtin-nochat",
+      "casterwall-builtin-chat",
+      "multitwitch-chrome-nochat",
+      "multitwitch-chrome-chat"
+     ]
+    }
+   ],
+   "rounds": [
+    {
+     "repeat": 1,
+     "count": 4,
+     "restart": 2,
+     "startedMinutesSinceFirstRun": 29,
+     "finishedMinutesSinceFirstRun": 106,
+     "finished": true,
+     "viewersStart": 55918,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 1
+      },
+      {
+       "category": "Other categories",
+       "streams": 3
+      }
+     ],
+     "viewersEnd": 53954,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 1
+      },
+      {
+       "category": "Other categories",
+       "streams": 3
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 29,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "mature flag or content label": 1
+      }
+     }
+    },
+    {
+     "repeat": 2,
+     "count": 4,
+     "restart": 6,
+     "startedMinutesSinceFirstRun": 521,
+     "finishedMinutesSinceFirstRun": 586,
+     "finished": true,
+     "viewersStart": 50040,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 3
+      },
+      {
+       "category": "Other categories",
+       "streams": 1
+      }
+     ],
+     "viewersEnd": 46524,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 1
+      },
+      {
+       "category": "Other categories",
+       "streams": 3
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 521,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "mature flag or content label": 11
+      }
+     }
+    },
+    {
+     "repeat": 3,
+     "count": 4,
+     "restart": 0,
+     "startedMinutesSinceFirstRun": 586,
+     "finishedMinutesSinceFirstRun": 623,
+     "finished": true,
+     "viewersStart": 59852,
+     "categoriesStart": [
+      {
+       "category": "Just Chatting",
+       "streams": 1
+      },
+      {
+       "category": "Other categories",
+       "streams": 3
+      }
+     ],
+     "viewersEnd": 62994,
+     "categoriesEnd": [
+      {
+       "category": "Just Chatting",
+       "streams": 1
+      },
+      {
+       "category": "Other categories",
+       "streams": 3
+      }
+     ],
+     "picked": {
+      "minutesSinceFirstRun": 586,
+      "sources": {
+       "1920x1080@60": 4
+      },
+      "fewestQualities": 5,
+      "mostQualities": 5,
+      "skippedByReason": {
+       "mature flag or content label": 5,
+       "too few transcoded qualities": 1
+      }
+     }
+    }
+   ],
+   "smokeChecks": [
+    {
+     "minutesSinceFirstRun": -7,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -7,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -6,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -6,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -5,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -5,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -4,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": -4,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 462,
+     "setup": "casterwall-builtin-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 463,
+     "setup": "casterwall-builtin-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 463,
+     "setup": "multitwitch-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 464,
+     "setup": "multitwitch-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 465,
+     "setup": "viewgrid-chrome-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 465,
+     "setup": "viewgrid-chrome-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 466,
+     "setup": "viewgrid-webkit-chat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    },
+    {
+     "minutesSinceFirstRun": 466,
+     "setup": "viewgrid-webkit-nochat",
+     "attempt": 1,
+     "passed": true,
+     "problems": [],
+     "stoppedAfterStart": 0,
+     "neverStarted": 0
+    }
+   ],
+   "channelChoices": [
+    {
+     "minutesSinceFirstRun": -3,
+     "repeat": 1,
+     "restart": 0
+    },
+    {
+     "minutesSinceFirstRun": 11,
+     "repeat": 1,
+     "restart": 1
+    },
+    {
+     "minutesSinceFirstRun": 29,
+     "repeat": 1,
+     "restart": 2
+    },
+    {
+     "minutesSinceFirstRun": 106,
+     "repeat": 2,
+     "restart": 0
+    },
+    {
+     "minutesSinceFirstRun": 169,
+     "repeat": 2,
+     "restart": 1
+    },
+    {
+     "minutesSinceFirstRun": 219,
+     "repeat": 2,
+     "restart": 2
+    },
+    {
+     "minutesSinceFirstRun": 466,
+     "repeat": 2,
+     "restart": 3
+    },
+    {
+     "minutesSinceFirstRun": 476,
+     "repeat": 2,
+     "restart": 4
+    },
+    {
+     "minutesSinceFirstRun": 492,
+     "repeat": 2,
+     "restart": 5
+    },
+    {
+     "minutesSinceFirstRun": 521,
+     "repeat": 2,
+     "restart": 6
+    },
+    {
+     "minutesSinceFirstRun": 586,
+     "repeat": 3,
+     "restart": 0
+    }
+   ],
+   "idleBaselines": [
+    {
+     "minutesSinceFirstRun": -1,
+     "name": "04-r1-idle-0",
+     "cpuPercentOfOneCore": 385.5,
+     "usable": false
+    },
+    {
+     "minutesSinceFirstRun": 13,
+     "name": "04-r1-idle-1",
+     "cpuPercentOfOneCore": 112.2,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 31,
+     "name": "04-r1-idle-2",
+     "cpuPercentOfOneCore": 34.7,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 108,
+     "name": "04-r2-idle-0",
+     "cpuPercentOfOneCore": 35.2,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 171,
+     "name": "04-r2-idle-1",
+     "cpuPercentOfOneCore": 32.3,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 221,
+     "name": "04-r2-idle-2",
+     "cpuPercentOfOneCore": 36.7,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 468,
+     "name": "04-r2-idle-3",
+     "cpuPercentOfOneCore": 30.7,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 478,
+     "name": "04-r2-idle-4",
+     "cpuPercentOfOneCore": 25.5,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 494,
+     "name": "04-r2-idle-5",
+     "cpuPercentOfOneCore": 21.1,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 523,
+     "name": "04-r2-idle-6",
+     "cpuPercentOfOneCore": 19.7,
+     "usable": true
+    },
+    {
+     "minutesSinceFirstRun": 588,
+     "name": "04-r3-idle-0",
+     "cpuPercentOfOneCore": 22.2,
+     "usable": true
+    }
+   ]
+  }
+ },
+ "columns": {
+  "runs.csv": {
+   "run": {
+    "type": "text",
+    "unit": null,
+    "description": "Name of the run: streams, round, setup and attempt. The tens digit of the attempt counts restarts of the round."
+   },
+   "status": {
+    "type": "text",
+    "unit": null,
+    "description": "accepted: counts in the published figures. rejected: broke a rule, see reasons. superseded: its round was started again with other channels, so it does not count even if it passed the rules."
+   },
+   "passed_rules": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "Whether the run passed all rules, also for superseded runs."
+   },
+   "reasons": {
+    "type": "list",
+    "unit": null,
+    "description": "Every rule the run broke, separated by a vertical bar. stalled: the stream did not play all the time. gate: the player showed a message instead of the stream."
+   },
+   "offline_streams": {
+    "type": "list",
+    "unit": null,
+    "description": "Streams whose channel was offline after the run."
+   },
+   "setup": {
+    "type": "text",
+    "unit": null,
+    "description": "Product, web engine or player, and whether chat was open."
+   },
+   "streams": {
+    "type": "number",
+    "unit": "streams",
+    "description": "Streams open at the same time."
+   },
+   "round": {
+    "type": "number",
+    "unit": null,
+    "description": "Round of the session. All setups of a round use the same channels."
+   },
+   "attempt": {
+    "type": "number",
+    "unit": null,
+    "description": "Restarts of the round times 10 plus the attempt."
+   },
+   "minutes_since_first_run": {
+    "type": "number",
+    "unit": "min",
+    "description": "Start of the run, in whole minutes since the first run of the session."
+   },
+   "window_seconds": {
+    "type": "number",
+    "unit": "s",
+    "description": "Time between the first and last sample in the measuring window."
+   },
+   "cpu_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU time of all processes of the application and its web engine, divided by time. WindowServer is not included."
+   },
+   "cpu_p95_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "95th percentile of the one second values."
+   },
+   "cpu_main_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "Main process."
+   },
+   "cpu_web_content_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "Page processes."
+   },
+   "cpu_gpu_process_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU used by the GPU process, not load of the graphics hardware."
+   },
+   "cpu_network_process_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "Network process of WKWebView. Chrome counts its network service under other helpers."
+   },
+   "cpu_other_helpers_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "Other helper processes, including video decoder services."
+   },
+   "memory_mb": {
+    "type": "number",
+    "unit": "MB of 1,048,576 bytes",
+    "description": "Average physical footprint of all processes."
+   },
+   "memory_peak_mb": {
+    "type": "number",
+    "unit": "MB of 1,048,576 bytes",
+    "description": "Highest physical footprint."
+   },
+   "instructions_billion_per_second": {
+    "type": "number",
+    "unit": "10^9/s",
+    "description": "Retired instructions of all processes."
+   },
+   "processes": {
+    "type": "number",
+    "unit": null,
+    "description": "Processes at the end of the window."
+   },
+   "received_mbps": {
+    "type": "number",
+    "unit": "Mbit/s",
+    "description": "Traffic received by the application."
+   },
+   "received_mb": {
+    "type": "number",
+    "unit": "MB of 1,000,000 bytes",
+    "description": "Data received by the application."
+   },
+   "sent_mb": {
+    "type": "number",
+    "unit": "MB of 1,000,000 bytes",
+    "description": "Data sent by the application."
+   },
+   "decoded_megapixels_per_second": {
+    "type": "number",
+    "unit": "10^6 pixels/s",
+    "description": "Decoded picture size times frame rate, summed over the streams."
+   },
+   "cpu_ms_per_megapixel": {
+    "type": "number",
+    "unit": "ms",
+    "description": "CPU time per million decoded pixels."
+   },
+   "buffered_first_s": {
+    "type": "number",
+    "unit": "s",
+    "description": "Video buffered ahead in stream 1, which is the selected slot in CasterWall."
+   },
+   "buffered_others_s": {
+    "type": "number",
+    "unit": "s",
+    "description": "Video buffered ahead in the other streams, on average."
+   },
+   "twitch_ads_percent": {
+    "type": "number",
+    "unit": "% of stream time",
+    "description": "Time in which a Twitch ad was detected. In the CasterWall built-in player the detection was tested with sample playlists only, never with a real ad."
+   },
+   "page_ad_slots": {
+    "type": "number",
+    "unit": null,
+    "description": "Ad slots of the ViewGrid page."
+   },
+   "page_ads_shown_percent": {
+    "type": "number",
+    "unit": "% of time",
+    "description": "Time in which at least one page ad was visible. Empty for the other products."
+   },
+   "page_ad_area_px": {
+    "type": "number",
+    "unit": "CSS pixels",
+    "description": "Largest area of the visible page ads."
+   },
+   "chat_shown": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "Whether the chat column was visible."
+   },
+   "chat_width": {
+    "type": "number",
+    "unit": "CSS pixels",
+    "description": "Width of the chat column."
+   },
+   "chat_tabs": {
+    "type": "number",
+    "unit": null,
+    "description": "Tabs in the chat column."
+   },
+   "chat_pages": {
+    "type": "number",
+    "unit": null,
+    "description": "Official chat pages kept loaded."
+   },
+   "chat_front_lines": {
+    "type": "number",
+    "unit": "lines",
+    "description": "Lines added to the visible chat in the window."
+   },
+   "chat_hidden_lines": {
+    "type": "number",
+    "unit": "lines",
+    "description": "Lines added to loaded chats that were not visible."
+   },
+   "viewers": {
+    "type": "number",
+    "unit": "viewers",
+    "description": "Viewers of all channels of the run, average of the start and end of the window."
+   },
+   "chat_messages_per_minute": {
+    "type": "number",
+    "unit": "messages/min",
+    "description": "Messages in all channels, counted by a separate anonymous listener. No message text or user name was stored."
+   },
+   "listener_cpu_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU of that listener, part of the background load."
+   },
+   "selected_slots": {
+    "type": "list",
+    "unit": null,
+    "description": "Selected slot in CasterWall during the window."
+   },
+   "signed_in_to_viewgrid": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "ViewGrid ran signed in with a free account. Nothing was signed in to Twitch."
+   },
+   "no_stream_started": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "No stream of the run ever played."
+   },
+   "background_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU of all other software, including WindowServer."
+   },
+   "background_p95_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "95th percentile of the one second values."
+   },
+   "background_busy_seconds_percent": {
+    "type": "number",
+    "unit": "% of seconds",
+    "description": "Seconds with more than 300% background load."
+   },
+   "window_server_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "WindowServer, the system process that draws all windows. Part of the background load."
+   },
+   "display_width": {
+    "type": "number",
+    "unit": "pixels",
+    "description": "Display resolution."
+   },
+   "display_height": {
+    "type": "number",
+    "unit": "pixels",
+    "description": "Display resolution."
+   },
+   "display_scale": {
+    "type": "number",
+    "unit": null,
+    "description": "Display scale."
+   },
+   "display_refresh_hz": {
+    "type": "number",
+    "unit": "Hz",
+    "description": "Display refresh rate."
+   },
+   "window_covered_share": {
+    "type": "number",
+    "unit": "0 to 1",
+    "description": "Largest share of the test window behind other windows."
+   },
+   "view": {
+    "type": "size",
+    "unit": "CSS pixels",
+    "description": "Size of the page."
+   }
+  },
+  "streams.csv": {
+   "run": {
+    "type": "text",
+    "unit": null,
+    "description": "Name of the run, as in runs.csv."
+   },
+   "stream": {
+    "type": "text",
+    "unit": null,
+    "description": "Place of the stream in the wall. In all runs of a round with the same tens digit of the attempt, a label is the same channel. In another round or after a restart it can be another one. The channels are not listed."
+   },
+   "stream_size": {
+    "type": "size",
+    "unit": "CSS pixels",
+    "description": "Space the product gave to the stream."
+   },
+   "decoded_sizes": {
+    "type": "tally",
+    "unit": "pixels:samples",
+    "description": "Decoded picture sizes and how often each was seen."
+   },
+   "frames_per_second": {
+    "type": "number",
+    "unit": "frames/s",
+    "description": "Frames that reached the player."
+   },
+   "frames": {
+    "type": "number",
+    "unit": "frames",
+    "description": "Frames in the window."
+   },
+   "dropped_frames": {
+    "type": "number",
+    "unit": "frames",
+    "description": "Frames reported as dropped."
+   },
+   "played_percent": {
+    "type": "number",
+    "unit": "% of time",
+    "description": "Progress of the playing position. Below 95 the stream counts as stalled."
+   },
+   "playing_after_s": {
+    "type": "number",
+    "unit": "s",
+    "description": "Time from the launch to the first moving picture. Empty when the stream never started."
+   },
+   "twitch_ads_percent": {
+    "type": "number",
+    "unit": "% of time",
+    "description": "Time in which a Twitch ad was detected."
+   },
+   "problems": {
+    "type": "list",
+    "unit": null,
+    "description": "Rules this stream broke."
+   }
+  },
+  "seconds.csv": {
+   "run": {
+    "type": "text",
+    "unit": null,
+    "description": "Name of the run, as in runs.csv."
+   },
+   "since_launch_s": {
+    "type": "number",
+    "unit": "s",
+    "description": "Time from the launch to the end of the interval."
+   },
+   "interval_s": {
+    "type": "number",
+    "unit": "s",
+    "description": "Length of the interval, about one second."
+   },
+   "in_window": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "The interval lies completely inside the measuring window. CPU averages use these rows, weighted by interval_s."
+   },
+   "sample_in_window": {
+    "type": "flag",
+    "unit": "1 or 0",
+    "description": "The sample at the end of the interval lies inside the measuring window. Memory averages use these rows."
+   },
+   "cpu_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU of the application and its web engine."
+   },
+   "memory_mb": {
+    "type": "number",
+    "unit": "MB of 1,048,576 bytes",
+    "description": "Physical footprint of all processes."
+   },
+   "background_percent": {
+    "type": "number",
+    "unit": "% of one core",
+    "description": "CPU of all other software."
+   },
+   "received_bytes": {
+    "type": "number",
+    "unit": "bytes",
+    "description": "Data received by the application in the interval."
+   }
+  }
+ }
+}

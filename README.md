@@ -23,6 +23,10 @@ CasterWall is not affiliated with or endorsed by Twitch.
 
 [Source](source/) | [GPL-3.0-only](LICENSE) | [Plugin downloads](https://github.com/weisunglee/CasterWall-Plugins/releases) | [Plugin source](https://github.com/weisunglee/CasterWall-Plugins)
 
+## Performance
+
+See the [performance test of CasterWall, MultiTwitch and ViewGrid with 4 streams](benchmarks/4-streams/README.md).
+
 ## Download
 
 Get the [latest release](https://github.com/weisunglee/CasterWall-Releases/releases/latest) and pick the file for your computer:

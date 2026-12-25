@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="946" viewBox="0 0 480 946" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif"><rect width="480" height="946" fill="#ffffff"/><text x="8.0" y="26.0" font-size="16" fill="#1f2328" text-anchor="start" font-weight="600">CPU 用量（單一核心的 %）</text>
+<path d="M172.0 38V422" stroke="#e4e7eb"/>
+<path d="M235.0 38V422" stroke="#e4e7eb"/>
+<path d="M298.0 38V422" stroke="#e4e7eb"/>
+<path d="M361.0 38V422" stroke="#e4e7eb"/>
+<path d="M424.0 38V422" stroke="#e4e7eb"/>
+<text x="8.0" y="54.0" font-size="14" fill="#59636e" text-anchor="start" font-weight="400">不開聊天室</text>
+<text x="16.0" y="79.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">CasterWall</text>
+<text x="16.0" y="95.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 71H238.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="241.6" cy="74.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="242.6" cy="81.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="243.5" cy="88.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="86.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">22.4</text>
+<text x="16.0" y="121.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">MultiTwitch (Chrome)</text>
+<text x="16.0" y="137.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 113H349.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="355.0" cy="116.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="353.8" cy="123.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="350.9" cy="130.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="128.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">57.7</text>
+<text x="16.0" y="163.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (Chrome)</text>
+<text x="16.0" y="179.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 155H352.9a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="358.2" cy="158.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="355.0" cy="165.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="356.9" cy="172.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="170.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">58.7</text>
+<text x="16.0" y="205.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (WebKit)</text>
+<text x="16.0" y="221.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">1 次</text>
+<path d="M172 197H289.3a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="293.3" cy="207.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="212.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">38.5</text>
+<text x="8.0" y="246.0" font-size="14" fill="#59636e" text-anchor="start" font-weight="400">開聊天室</text>
+<text x="16.0" y="271.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">CasterWall</text>
+<text x="16.0" y="287.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 263H251.8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="283.5" cy="266.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="242.6" cy="273.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="255.8" cy="280.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="278.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">26.6</text>
+<text x="16.0" y="313.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">MultiTwitch (Chrome)</text>
+<text x="16.0" y="329.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 305H369.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="382.7" cy="308.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="373.6" cy="315.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="366.0" cy="322.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="320.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">64.0</text>
+<text x="16.0" y="355.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (Chrome)</text>
+<text x="16.0" y="371.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">2 次</text>
+<path d="M172 347H355.6a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="359.1" cy="353.5" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="360.1" cy="360.5" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="362.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">59.6</text>
+<text x="16.0" y="397.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (WebKit)</text>
+<text x="16.0" y="413.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">1 次</text>
+<path d="M172 389H293.7a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="297.7" cy="399.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="404.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">39.9</text>
+<text x="172.0" y="439.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">0</text>
+<text x="235.0" y="439.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">20</text>
+<text x="298.0" y="439.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">40</text>
+<text x="361.0" y="439.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">60</text>
+<text x="424.0" y="439.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">80</text>
+<text x="8.0" y="474.0" font-size="16" fill="#1f2328" text-anchor="start" font-weight="600">記憶體用量（MB）</text>
+<path d="M172.0 486V870" stroke="#e4e7eb"/>
+<path d="M235.0 486V870" stroke="#e4e7eb"/>
+<path d="M298.0 486V870" stroke="#e4e7eb"/>
+<path d="M361.0 486V870" stroke="#e4e7eb"/>
+<path d="M424.0 486V870" stroke="#e4e7eb"/>
+<text x="8.0" y="502.0" font-size="14" fill="#59636e" text-anchor="start" font-weight="400">不開聊天室</text>
+<text x="16.0" y="527.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">CasterWall</text>
+<text x="16.0" y="543.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 519H200.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="204.1" cy="522.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="204.0" cy="529.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="204.4" cy="536.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="534.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">255</text>
+<text x="16.0" y="569.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">MultiTwitch (Chrome)</text>
+<text x="16.0" y="585.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 561H308.1a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="312.5" cy="564.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="312.1" cy="571.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="305.4" cy="578.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="576.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,112</text>
+<text x="16.0" y="611.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (Chrome)</text>
+<text x="16.0" y="627.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 603H325.9a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="329.9" cy="606.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="327.9" cy="613.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="331.8" cy="620.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="618.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,253</text>
+<text x="16.0" y="653.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (WebKit)</text>
+<text x="16.0" y="669.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">1 次</text>
+<path d="M172 645H299.2a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="303.2" cy="655.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="660.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,041</text>
+<text x="8.0" y="694.0" font-size="14" fill="#59636e" text-anchor="start" font-weight="400">開聊天室</text>
+<text x="16.0" y="719.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">CasterWall</text>
+<text x="16.0" y="735.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 711H213.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="230.6" cy="714.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="210.8" cy="721.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="217.4" cy="728.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="726.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">360</text>
+<text x="16.0" y="761.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">MultiTwitch (Chrome)</text>
+<text x="16.0" y="777.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">3 次</text>
+<path d="M172 753H361.5a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="#b6d5f8"/>
+<circle cx="380.3" cy="756.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="365.5" cy="763.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="359.2" cy="770.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="768.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,536</text>
+<text x="16.0" y="803.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (Chrome)</text>
+<text x="16.0" y="819.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">2 次</text>
+<path d="M172 795H346.9a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="353.9" cy="801.5" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="347.8" cy="808.5" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="810.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,420</text>
+<text x="16.0" y="845.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="400">ViewGrid (WebKit)</text>
+<text x="16.0" y="861.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">1 次</text>
+<path d="M172 837H331.4a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4H172z" fill="none" stroke="#1b64be" stroke-width="1.5" stroke-dasharray="4 3"/>
+<circle cx="335.4" cy="847.0" r="4" fill="#1b64be" stroke="#ffffff" stroke-width="1.5"/>
+<text x="472.0" y="852.0" font-size="15" fill="#1f2328" text-anchor="end" font-weight="600">1,297</text>
+<text x="172.0" y="887.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">0</text>
+<text x="235.0" y="887.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">500</text>
+<text x="298.0" y="887.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">1,000</text>
+<text x="361.0" y="887.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">1,500</text>
+<text x="424.0" y="887.0" font-size="13" fill="#59636e" text-anchor="middle" font-weight="400">2,000</text>
+<text x="8.0" y="916.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">長條與數字是中位數，圓點是每一次測試。</text>
+<text x="8.0" y="934.0" font-size="13" fill="#59636e" text-anchor="start" font-weight="400">虛線框：只有一次或兩次測試。</text></svg>
