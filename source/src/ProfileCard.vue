@@ -15,6 +15,7 @@ import { ChevronUp } from 'pulsoicon-vue/icons/chevron-up'
 import { cachedAvatar, decodeAvatar, rememberAvatar } from './profileAvatar'
 import { requestId, useCommands } from './chatCommands'
 import { chatColor } from './chatColor'
+import { chatStripes } from './chatStripes'
 import ChatLine from './ChatLine.vue'
 import { messageColor, nicknameColor, type Preferences } from './chatPreferences'
 import { chatParts, type ProfileRoom } from './chatParts'
@@ -41,6 +42,8 @@ function openProfile(event: MouseEvent) {
 }
 const liveRows = computed(() => props.room.lines.filter(line => !line.deleted && !line.notice && line.user === props.user))
 const rows = computed(() => props.room.history?.[props.user] ?? liveRows.value)
+const assignStripes = chatStripes<string>()
+const stripes = computed(() => assignStripes(rows.value, line => line.id))
 const subscription = computed(() => rows.value.at(-1)?.subscription)
 const subscriptionDuration = computed(() => {
   const months = subscription.value?.months
@@ -332,7 +335,7 @@ onBeforeUnmount(() => {
       <p v-if="status" role="status">{{ status }}</p>
       <div ref="history" :id="historyId" :class="[fontClass, { expanded }]" class="chat-user-history chat-log" :style="{ color: messageColor, fontFamily }"
         role="region" :aria-label="t('User messages')" tabindex="0">
-        <div v-for="line in rows" :key="line.id" :data-line-id="line.id" class="profile-line" :class="{ 'chat-highlighted': line.highlighted }">
+        <div v-for="line in rows" :key="line.id" :data-line-id="line.id" class="profile-line" :class="{ 'chat-highlighted': line.highlighted, 'chat-striped': stripes.get(line.id) }">
           <ChatLine :login="login" :line="line" timestamps
           :parts="chatParts(line, room.catalog, undefined, room.cheermotes)" :badges="room?.badges" :nickname="preferences.twitch ? chatColor(line.color, nicknameColor) : nicknameColor" />
           <div v-if="access?.delete && line.user === user && /^[a-zA-Z0-9-]{1,64}$/.test(line.id)" class="line-tools">

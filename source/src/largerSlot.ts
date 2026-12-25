@@ -1,5 +1,3 @@
-import { restoreLargerSlot } from './wall'
-
 const grids = new Map<number, {columns: number; rows: number; wide: number; tall: number}>([
   [2, {columns: 3, rows: 1, wide: 2, tall: 1}],
   [3, {columns: 3, rows: 2, wide: 2, tall: 2}],
@@ -13,16 +11,15 @@ const grids = new Map<number, {columns: number; rows: number; wide: number; tall
   [36, {columns: 7, rows: 6, wide: 3, tall: 2}],
 ])
 
-export function largerSlotLayout(count: number, larger: number) {
+export function largerSlotLayout(count: number) {
   const grid = grids.get(count)
-  if (!grid || restoreLargerSlot(count, larger) === undefined) return
+  if (!grid) return
   const { columns, rows, wide, tall } = grid
-  const areas = new Map([[larger, `1 / 1 / span ${tall} / span ${wide}`]])
-  let slot = 1
+  const areas = new Map([[1, `1 / 1 / span ${tall} / span ${wide}`]])
+  let slot = 2
   for (let row = 1; row <= rows; row++) {
     for (let column = 1; column <= columns; column++) {
       if (row <= tall && column <= wide) continue
-      if (slot === larger) slot++
       if (slot > count) break
       areas.set(slot++, `${row} / ${column} / span 1 / span 1`)
     }

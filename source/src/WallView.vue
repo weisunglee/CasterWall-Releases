@@ -6,19 +6,20 @@ import ChatChannelAvatar from './ChatChannelAvatar.vue'
 import WindowPin from './WindowPin.vue'
 import { t } from './i18n'
 import type { DragItem, GroupTarget } from './channelGroups'
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, useTemplateRef, watch, type Ref } from 'vue'
+import { computed, nextTick, reactive, onBeforeUnmount, onMounted, provide, ref, useSlots, useTemplateRef, watch, type Ref } from 'vue'
 import { editingChat, useChannelDrag } from './useChannelDrag'
 import { useChannelLinks } from './useChannelLinks'
-import { audioSelection, audioSlot, focusedAudioMuted, moveAudioFocus, setAudioFocus, type AudioFocusSource } from './focusAudio'
+import { audioSelection, audioSlot, focusedAudioMuted, moveAudioFocus, patrolAudioWall, reportPatrolAudio, setAudioFocus, type AudioFocusSource } from './focusAudio'
 import StreamTile from './StreamTile.vue'
 import { largerSlotLayout } from './largerSlot'
-import { largerQualitySlot, zoomed } from './playback'
+import { largerQualitySlot, slotBase, zoomed } from './playback'
 import { onceStatus } from './notifications'
 import { preferences } from './chatPreferences'
 import ChatTabs from './ChatTabs.vue'
 import { useSharedChat } from './sharedChat'
 import GuestChat from './GuestChat.vue'
 import LiveChat from './LiveChat.vue'
+import { chatStripes } from './chatStripes'
 import type ProfileCards from './ProfileCards.vue'
 import PanelLeft from './PanelLeft.vue'
 import RaidInvitations from './RaidInvitations.vue'
@@ -26,7 +27,9 @@ import PatrolDrawer from './PatrolDrawer.vue'
 import { usePatrol } from './usePatrol'
 import { useChatTabs, type OpenRooms } from './useChatTabs'
 import { useRaids, type Raid, type RaidLimit, type RaidWithdrawal } from './useRaids'
-import { RefreshCw } from 'pulsoicon-vue/icons/refresh-cw'
+import { GalleryHorizontalEnd } from 'pulsoicon-vue/icons/gallery-horizontal-end'
+import { PanelTopClose } from 'pulsoicon-vue/icons/panel-top-close'
+import { PanelTopOpen } from 'pulsoicon-vue/icons/panel-top-open'
 import { SkipBack } from 'pulsoicon-vue/icons/skip-back'
 import { SkipForward } from 'pulsoicon-vue/icons/skip-forward'
 import { Play } from 'pulsoicon-vue/icons/play'
@@ -39,7 +42,7 @@ import { CircleStop } from 'pulsoicon-vue/icons/circle-stop'
 import { X } from 'pulsoicon-vue/icons/x'
 import { MessageSquareShare } from 'pulsoicon-vue/icons/message-square-share'
 
-import {adjacentSlot, channelUrl, columns, layouts, planGroup, quality, parseChannel, restore, restoreLargerSlot, supportsLargerSlot, type Group, type SavedWall, type TileAudio} from './wall'
+import {adjacentSlot, channelUrl, columns, layouts, swapWithFirst, planGroup, quality, parseChannel, restore, restoreLargerSlot, supportsLargerSlot, type Group, type SavedWall, type TileAudio} from './wall'
 import { isPlayerPlaying, publishPlaying, wallPlayback } from './playing'
 
 function layoutName(n: number) {
@@ -136,7 +139,16 @@ watch([focusedId, running], ([id, active]) => {
   if (!active && id === undefined) focus.value = undefined
 })
 const pendingAddedAudio = ref<{target: NonNullable<typeof focus.value>; selection: string; source: AudioFocusSource}>()
+const candidate = ref<number>()
+let enlargeClickTimer: ReturnType<typeof setTimeout> | undefined
+function clearCandidate() { candidate.value = undefined }
+function clearCandidateOnFocusOut(event: FocusEvent) {
+  if (!(event.relatedTarget instanceof HTMLElement) ||
+      (event.relatedTarget !== wallElement.value && !event.relatedTarget.matches('.tile h2, .tile video'))) clearCandidate()
+}
 function focusSlot(slot: number) {
+  candidate.value = undefined
+  clearTimeout(enlargeClickTimer)
   const login = slots.value[slot - 1]
   if (running.value || !login || slot > layout.value) return
   const id = positions.value.indexOf(slot)
@@ -179,14 +191,58 @@ watch(() => {
   pendingAddedAudio.value = undefined
   if (state.playing) setAudioFocus(state.slot, state.source)
 }, {flush:'post'})
+const failedPlayers = reactive(new Map<number, string>())
+const patrolMuted = ref(false)
+const patrolAudibleSlot = computed(() => {
+  if (!running.value || patrolMuted.value || patrolAudioWall.value !== wallNumber) return
+  const preferred = current.value?.audioSlot ?? 1
+  const chosen = tiles.value.find(tile => tile.slot === preferred && tile.login)
+  if (chosen && failedPlayers.get(chosen.id) !== chosen.login) return preferred
+  let first: number | undefined
+  for (const tile of tiles.value) {
+    if (!tile.slot || !tile.login || !isPlayerPlaying(tile.id, tile.login)) continue
+    if (first === undefined || tile.slot < first) first = tile.slot
+  }
+  return first
+})
+watch(running, active => {
+  patrolMuted.value = false
+  reportPatrolAudio(active)
+}, {immediate:true})
+function touchPatrolAudio() {
+  reportPatrolAudio(true)
+}
+function choosePatrolAudio(slot: number) {
+  if (!slots.value[slot - 1] || !current.value) return
+  touchPatrolAudio()
+  if (!playerPreferences.value.audio_follows_selection) return
+  current.value.audioSlot = slot
+  patrolMuted.value = false
+}
 function slotAudioMute(slot: number) {
-  if (!playerPreferences.value.audio_follows_selection || running.value) return
+  if (!playerPreferences.value.audio_follows_selection) return
+  if (running.value) return patrolAudibleSlot.value !== slot
+  if (patrolAudioWall.value !== undefined) return true
   return audioSlot.value !== slot || focusedAudioMuted.value ||
     (pendingAddedAudio.value !== undefined && positions.value[pendingAddedAudio.value.target.id] === slot)
 }
-function toggleSlotAudio(slot: number) {
+function snapshotPreset(name: string) {
+  if (effectiveMute.value) return patrol.snapshot(name)
+  const playing = tiles.value.filter(tile =>
+    tile.slot && tile.login && tile.audio.volume > 0 && isPlayerPlaying(tile.id, tile.login) &&
+    !(slotAudioMute(tile.slot) ?? tile.audio.muted))
+  const audible = playing.reduce<number | undefined>((first, tile) =>
+    first === undefined || tile.slot < first ? tile.slot : first, undefined)
+  return patrol.snapshot(name, audible)
+}
+function toggleSlotAudio(slot: number, restore = false) {
   const muted = slotAudioMute(slot)
   if (muted === undefined) return
+  if (running.value) {
+    if (muted || restore) choosePatrolAudio(slot)
+    else patrolMuted.value = true
+    return
+  }
   if (muted) chooseAudioSlot(slot)
   else setAudioFocus(null)
 }
@@ -247,6 +303,16 @@ const chat = useChatTabs(guest, {
 }, kind => kind === 'unavailable' ? t('Open detached chats from the installed CasterWall app.')
   : kind === 'opening' ? t('Opening detached chat…') : t('The detached chat did not respond. Try again.'))
 const { tabs, chatLogin, popoutTimers, popoutError } = chat
+const roomStripes = new Map<string, ReturnType<typeof chatStripes<string>>>()
+const activeStripes = computed(() => {
+  const login = chatLogin.value
+  const stripes = roomStripes.get(login) ?? chatStripes<string>()
+  if (login) roomStripes.set(login, stripes)
+  return stripes
+})
+watch(tabs, current => {
+  for (const login of roomStripes.keys()) if (!current.includes(login)) roomStripes.delete(login)
+}, { deep: 1 })
 const rosters = useSharedChat(() => tabs.value, () => visibleLogins.value)
 const chatHidden = ref(initial.chatHidden)
 const chatToggleLabel = computed(() => chatHidden.value ? t('Show chat') : t('Hide chat'))
@@ -384,6 +450,104 @@ function clearLayout() {
 }
 expanded.value = !initial.sidebarCollapsed
 const compact = ref(initial.toolbarCollapsed)
+const toolbar = useTemplateRef<HTMLElement>('toolbar')
+const view = useTemplateRef<HTMLElement>('view')
+const toolbarShown = ref(false)
+const toolbarKeyboard = ref(false)
+const toolbarDrag = ref(false)
+const toolbarHeight = ref(0)
+let toolbarTimer: number | undefined
+let toolbarOpening = false
+let toolbarDragTimer: number | undefined
+
+watch(toolbar, (element, _, cleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(() => { toolbarHeight.value = element.offsetHeight })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+})
+function revealToolbar() {
+  toolbarOpening = false
+  clearTimeout(toolbarTimer)
+  toolbarTimer = undefined
+  if (compact.value && !zoomed.value && !document.fullscreenElement && !toolbarDrag.value) toolbarShown.value = true
+}
+function hideToolbar() {
+  if (!compact.value) return
+  toolbarOpening = false
+  clearTimeout(toolbarTimer)
+  toolbarTimer = window.setTimeout(() => {
+    toolbarTimer = undefined
+    if (!compact.value || toolbar.value?.matches(':hover') || view.value?.querySelector('.raid-invitations:hover')) return
+    toolbarShown.value = false
+    if (!toolbarKeyboard.value && !view.value?.querySelector('dialog[open], #notifications, #whispers, .wall-toolbar .master-panel, .wall-name input')) {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && (toolbar.value?.contains(focused) || focused.matches('.layout-handle'))) focused.blur()
+    }
+  }, 350)
+}
+function trackToolbarEdge(event: PointerEvent) {
+  if (!compact.value || event.pointerType === 'touch' || event.buttons) return
+  const atEdge = !(event.target as Element).closest('.raid-invitations') && event.clientY < (view.value?.getBoundingClientRect().top ?? 0) + 6
+  if (toolbarShown.value) {
+    if (!atEdge && !toolbar.value?.contains(event.target as Node) && toolbarTimer === undefined) hideToolbar()
+  } else if (!atEdge) cancelToolbarReveal()
+  else if (!toolbarOpening) {
+    clearTimeout(toolbarTimer)
+    toolbarOpening = true
+    toolbarTimer = window.setTimeout(revealToolbar, 120)
+  }
+}
+function leaveToolbarEdge() {
+  if (toolbarShown.value) hideToolbar()
+  else cancelToolbarReveal()
+}
+function cancelToolbarReveal() {
+  if (toolbarShown.value || !toolbarOpening) return
+  toolbarOpening = false
+  clearTimeout(toolbarTimer)
+  toolbarTimer = undefined
+}
+function toggleToolbar(event: MouseEvent) {
+  cancel()
+  compact.value = !compact.value
+  if (compact.value && event.detail) (event.currentTarget as HTMLElement).blur()
+}
+watch(compact, () => {
+  toolbarShown.value = false
+  cancelToolbarReveal()
+})
+function suspendToolbar() {
+  toolbarDrag.value = true
+  toolbarShown.value = false
+  cancelToolbarReveal()
+  clearTimeout(toolbarDragTimer)
+  toolbarDragTimer = window.setTimeout(resumeToolbar, 450)
+}
+function resumeToolbar() {
+  clearTimeout(toolbarDragTimer)
+  toolbarDrag.value = false
+}
+const toolbarDragEvents = new AbortController()
+onMounted(() => {
+  const options = {capture:true, signal:toolbarDragEvents.signal}
+  window.addEventListener('pointerdown', event => {
+    toolbarKeyboard.value = false
+    if (toolbar.value?.contains(event.target as Node)) revealToolbar()
+  }, options)
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Tab') toolbarKeyboard.value = true
+  }, options)
+  window.addEventListener('dragenter', suspendToolbar, options)
+  window.addEventListener('dragover', suspendToolbar, options)
+  window.addEventListener('dragend', resumeToolbar, options)
+  window.addEventListener('drop', resumeToolbar, options)
+})
+onBeforeUnmount(() => {
+  toolbarDragEvents.abort()
+  clearTimeout(toolbarTimer)
+  clearTimeout(toolbarDragTimer)
+})
 const raids = useRaids({slots, locks, layout, manual, running, changedAt, beforeRaid: patrol.beforeRaid, place: patrol.followRaid}, {
   mode: () => playerPreferences.value.raid,
   restored: chat.restored,
@@ -486,17 +650,37 @@ function navigateWall(event: KeyboardEvent) {
   const focused = focusedId.value
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-      !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return
+      !['Enter','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return
   const target = event.target
   if (!(target instanceof HTMLElement) || target.isContentEditable ||
       (target !== wallElement.value && !target.matches('.tile h2, .tile video')) || navigationBlocked()) return
-  const originSlot = (largerGrid.value ? Number(target.closest<HTMLElement>('.tile[data-slot]')?.dataset.slot) : 0) ||
+  if (event.key === 'Enter' || event.key === 'Escape') {
+    const slot = candidate.value
+    if (!slot) return
+    event.preventDefault()
+    event.stopPropagation()
+    candidate.value = undefined
+    if (event.key === 'Enter') {
+      markChange('shortcut')
+      selectStream(enlargeSelection(slot), true)
+      wallElement.value?.focus({preventScroll:true})
+    }
+    return
+  }
+  const originSlot = candidateNavigation.value ? candidate.value ?? (focused === undefined ? 0 : positions.value[focused])
+    : (largerGrid.value ? Number(target.closest<HTMLElement>('.tile[data-slot]')?.dataset.slot) : 0) ||
     (focused === undefined ? 0 : positions.value[focused])
   if (!originSlot && (target !== wallElement.value || !navigatingFromBlank)) return
   const slot = !originSlot ? slots.value.slice(0,layout.value).findIndex(Boolean) + 1
     : adjacentSlot(beforeZoom ?? tileRects(), slots.value, originSlot, event.key)
   if (!slot) return
   event.preventDefault()
+  if (candidateNavigation.value) {
+    clearTimeout(enlargeClickTimer)
+    cancelFollows()
+    candidate.value = slot
+    return
+  }
   markChange('shortcut')
   selectStream(slot, true)
   if (target.matches('h2')) wallElement.value?.querySelector<HTMLElement>(`[data-slot="${slot}"] h2`)?.focus({preventScroll:true})
@@ -551,6 +735,10 @@ function reduceLayout() {
 }
 function exitCompact(event: KeyboardEvent) {
   if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]') && !document.fullscreenElement) {
+    if (candidate.value) {
+      clearCandidate()
+      return
+    }
     markChange('shortcut')
     compact.value = false
   }
@@ -569,7 +757,17 @@ function hydrate() {
   lastSaved = encodeWall(savedWall())
   lastVisible = saved.slots.slice(0,saved.layout).join(',')
   ready.value = true
-  reportSlots()
+  if (saved.legacyLargerSlot) migrateLargerSlot(saved)
+  else reportSlots()
+}
+function migrateLargerSlot(wall: ReturnType<typeof restore>) {
+  const from = audioSlot.value
+  if (from && wall.movedLargerSlot && from <= wall.movedLargerSlot) {
+    const to = from === wall.movedLargerSlot ? 1 : from + 1
+    focusSlot(to)
+    moveAudioFocus(from, to)
+  }
+  saveWall(true)
 }
 function reportSlots() {
   if (!desktop || leasedPlacement.value || pendingWrite) return
@@ -619,6 +817,10 @@ async function followClicks(heading?: string) {
 function videoClick(slot: number, count: number, tile: HTMLElement, frame?: HTMLIFrameElement) {
   const background = !!frame && document.activeElement !== frame
   if (zoomed.value && zoomed.value !== tile) return
+  if (running.value && count % 2) {
+    choosePatrolAudio(slot)
+    if (playerPreferences.value.audio_follows_selection) return
+  }
   if (count % 2 === 0) {
     if (background || running.value || document.fullscreenElement) return
     cancelFollows()
@@ -635,9 +837,11 @@ function videoClick(slot: number, count: number, tile: HTMLElement, frame?: HTML
     pendingChats.length = 0
   }
   if (preferences.value.auto_open_chat) pendingChats.push({slot, login:slots.value[slot - 1], background, zoom:zoomed.value})
-  if (!clickedFrame && !pendingChats.length) return
-  clearTimeout(followTimer)
-  followTimer = setTimeout(followClicks, 500)
+  if (clickedFrame || pendingChats.length) {
+    clearTimeout(followTimer)
+    followTimer = setTimeout(followClicks, 500)
+  }
+  if (!frame && !background) queueClickEnlargement(slot, count)
 }
 function frameAction(event: MessageEvent) {
   if (event.origin !== 'https://player.twitch.tv' || !event.isTrusted) return
@@ -798,6 +1002,7 @@ onMounted(() => {
   window.addEventListener('cw-slot-move-result', receiveMoveResult)
   window.addEventListener('cw-slot-move-clear', receiveMoveClear)
   window.addEventListener('keydown', exitCompact)
+  window.addEventListener('blur', clearCandidate)
   window.addEventListener('cw-wall-titles', receiveTitles)
   receiveTitles()
   window.addEventListener('message', frameAction)
@@ -814,8 +1019,11 @@ onMounted(() => {
   window.addEventListener('cw-ready', hydrate)
   window.addEventListener('cw-save-error', saveError)
   window.addEventListener('cw-wall-rename-error', renameError)
-  hydrate()
-  saveWall()
+  if (ready.value && initial.legacyLargerSlot) migrateLargerSlot(initial)
+  else {
+    hydrate()
+    saveWall()
+  }
   restoreChat()
 })
 onBeforeUnmount(() => {
@@ -829,6 +1037,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('cw-slot-move-result', receiveMoveResult)
   window.removeEventListener('cw-slot-move-clear', receiveMoveClear)
   window.removeEventListener('keydown', exitCompact)
+  window.removeEventListener('blur', clearCandidate)
+  clearTimeout(enlargeClickTimer)
   window.removeEventListener('cw-wall-titles', receiveTitles)
   window.removeEventListener('message', frameAction)
   window.removeEventListener('cw-raid', receiveRaid)
@@ -870,7 +1080,7 @@ function saveWall(force = false, source = changeSource) {
   const visible = slots.value.slice(0,layout.value)
   const encoded = encodeWall(state)
   const updates: Record<string, {audio: TileAudio; replace: boolean}> = Object.create(null)
-  if (desktop && !running.value) {
+  if (desktop) {
     for (const [login, audio] of patrol.channelAudio.value) {
       const previous = lastAudio.get(login)
       if (!sameAudio(previous, audio)) {
@@ -939,6 +1149,33 @@ const { grabbing, ghost, position, target, groupTarget, grab, nativeGrab, native
   if (hit && item?.type === 'channel') previewLink(hit, true, false)
   else clearLink()
 })
+function selectTileSurface(slot: number, count: number) {
+  if (running.value) {
+    if (count <= 1) choosePatrolAudio(slot)
+    return
+  }
+  if (count <= 1) selectTile(slot)
+  if (!count) return
+  queueClickEnlargement(slot, count, true)
+  if (count % 2 === 0 && canEnlargeSelection(slot)) void followClicks(slots.value[slot - 1])
+}
+function followHeading(slot: number) {
+  if (running.value && playerPreferences.value.audio_follows_selection) return
+  if (candidateNavigation.value && canEnlargeSelection(slot)) return
+  void followClicks(slots.value[slot - 1])
+}
+function queueClickEnlargement(slot: number, count: number, heading = false) {
+  clearTimeout(enlargeClickTimer)
+  if (count % 2 === 0 || !canEnlargeSelection(slot)) return
+  const id = positions.value.indexOf(slot)
+  const login = slots.value[slot - 1]
+  enlargeClickTimer = setTimeout(() => {
+    const current = positions.value[id]
+    if (focusedId.value !== id || slots.value[current - 1] !== login) return
+    if (canEnlargeSelection(current)) resizeLargerSlot(current)
+    if (heading) openStreamChats([login], 'clicked')
+  }, 500)
+}
 function selectTile(slot: number, focusWall = true) {
   navigatingFromBlank = false
   chooseAudioSlot(slot)
@@ -1128,6 +1365,8 @@ function swapSlots(source: number, index: number) {
 }
 function loadPreset(group: Group) {
   if (refuseEdit()) return
+  clearCandidate()
+  clearTimeout(enlargeClickTimer)
   const wall = restore(group)
   notifyHiddenLock(wall.layout)
   const slot = audioSlot.value
@@ -1272,14 +1511,55 @@ const {largerSlot} = patrol
 const cols = computed(() => columns[layouts.indexOf(displayLayout.value)])
 const canUseLargerSlot = computed(() =>
   supportsLargerSlot(displayLayout.value) && !running.value && playerAvailable.value && playerPreferences.value.native)
-const largerGrid = computed(() => canUseLargerSlot.value ? largerSlotLayout(displayLayout.value, largerSlot.value ?? 0) : undefined)
+const candidateNavigation = computed(() =>
+  playerPreferences.value.enlarge_selected_slot && canUseLargerSlot.value && !zoomed.value)
+const candidateLogin = computed(() => candidate.value ? slots.value[candidate.value - 1] : '')
+watch([displayLayout, candidateNavigation, largerSlot], () => { candidate.value = undefined }, {flush:'sync'})
+watch([candidate, candidateLogin], ([slot, login], [previousSlot, previousLogin]) => {
+  if (slot && slot === previousSlot && login !== previousLogin) clearCandidate()
+}, {flush:'sync'})
+watch(() => candidate.value !== undefined, (active, _, cleanup) => {
+  if (!active) return
+  const observer = new MutationObserver(() => {
+    if (navigationBlocked()) clearCandidate()
+  })
+  observer.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['open','role']})
+  cleanup(() => observer.disconnect())
+})
+const largerGrid = computed(() => canUseLargerSlot.value && largerSlot.value ? largerSlotLayout(displayLayout.value) : undefined)
 provide(largerQualitySlot, computed(() => largerGrid.value ? largerSlot.value : undefined))
 watch([layout, running, largerSlot, playerAvailable, () => playerPreferences.value.native], () => {
   if (playerAvailable.value && !playerPreferences.value.native) largerSlot.value = undefined
   else if (!running.value) largerSlot.value = restoreLargerSlot(layout.value, largerSlot.value)
 }, {immediate:true})
 function toggleLargerSlot(slot: number) {
-  if (canUseLargerSlot.value && !zoomed.value && !refuseEdit()) largerSlot.value = largerSlot.value === slot ? undefined : slot
+  if (!canUseLargerSlot.value || zoomed.value || refuseEdit() || slot < 1 || slot > layout.value) return
+  markChange('menu')
+  resizeLargerSlot(slot)
+}
+function canEnlargeSelection(slot: number) {
+  return candidateNavigation.value && slot > 0 && slot <= layout.value && !!slots.value[slot - 1] &&
+    !(slot === 1 && largerSlot.value) && !pendingWrite && !grabbing.value && !document.fullscreenElement
+}
+function enlargeSelection(slot: number) {
+  if (!canEnlargeSelection(slot)) return slot
+  resizeLargerSlot(slot, false)
+  return 1
+}
+function resizeLargerSlot(slot: number, preserveAudio = true) {
+  candidate.value = undefined
+  clearTimeout(enlargeClickTimer)
+  if (slot > 1) {
+    const order = swapWithFirst(slots.value, slot)
+    const from = audioSlot.value
+    patrol.reorderSlots(order)
+    if (preserveAudio && (from === 1 || from === slot)) {
+      const pending = pendingAddedAudio.value
+      moveAudioFocus(from, order.destination[from - 1] + 1)
+      if (pending) pendingAddedAudio.value = {...pending, selection:audioSelection.value}
+    }
+  }
+  largerSlot.value = slot === 1 && largerSlot.value ? undefined : 1
 }
 const supportedSource =
   ['localhost', '127.0.0.1'].includes(window.location.hostname) && window.location.protocol === 'http:'
@@ -1294,34 +1574,37 @@ const canRenameWall = () => !!window.casterRenameWall
 </script>
 
 <template>
-<div class="workspace" @click="resumeNavigation" :class="{expanded:showSidebar, compact, dragging: grabbing, bare}">
+<div class="workspace" @pointerdown.capture="!wallElement?.contains($event.target as Node) && clearCandidate()" @click="resumeNavigation" :class="{expanded:showSidebar, compact, dragging: grabbing, bare}">
   <div v-if="swapBusy" class="swap-busy" role="status"><ArrowLeftRight :size="16" aria-hidden="true"/>{{ t('Moving channels. Try your edit again.') }}</div>
   <slot name="sidebar" :session="session" :visibleLogins="visibleLogins" :guestChannels="guestChannels" :groupTarget="groupTarget" :grabbing="grabbing" :ghost="ghost" :cancel="cancel" :choose="choose" :addStreams="addStreams" :grab="grab" :nativeGrab="nativeGrab"/>
-  <div class="view">
-  <PatrolDrawer ref="drawer" @closed="focusPatrol" v-model:groups="groups" v-model:seconds="seconds" :snapshot="patrol.snapshot" :avatar="channelAvatar" :available="desktop" @start="startPatrol" @load="loadPreset"/>
-  <header class="wall-toolbar">
+  <div ref="view" class="view" :class="{'toolbar-shown':toolbarShown, 'toolbar-keyboard':toolbarKeyboard, 'toolbar-drag':toolbarDrag || grabbing, 'toolbar-immersive':!!zoomed}"
+    :style="{'--wall-toolbar-height':toolbarHeight + 'px'}" @pointermove="trackToolbarEdge" @pointerleave="leaveToolbarEdge">
+  <PatrolDrawer ref="drawer" @closed="focusPatrol" v-model:groups="groups" v-model:seconds="seconds" :snapshot="snapshotPreset" :avatar="channelAvatar" :available="desktop" @start="startPatrol" @load="loadPreset"/>
+  <button v-if="compact" type="button" class="layout-handle" :aria-label="t('Show layout bar')" @click="revealToolbar"></button>
+  <header ref="toolbar" class="wall-toolbar" @pointerenter="revealToolbar" @pointerleave="hideToolbar" @focusin="!toolbarKeyboard && hideToolbar()" @focusout="hideToolbar">
     <WallName :ready="ready && canRenameWall()"/>
+    <button type="button" class="sidebar-toggle compact-toggle" :aria-expanded="!compact" :title="compact ? t('Pin layout bar') : t('Hide layout bar')" :aria-label="compact ? t('Pin layout bar') : t('Hide layout bar')" @click="toggleToolbar">
+      <component :is="compact ? PanelTopOpen : PanelTopClose" :size="18" aria-hidden="true"/>
+    </button>
     <div v-if="running" class="patrol-controls">
-      <RefreshCw :size="18"/><strong :title="current.name">{{ current.name }}</strong>
-      <span>{{ index+1 }} / {{ groups.length }}</span><span>{{ t('{a} s', { a: remaining }) }}</span>
-      <button :aria-label="t('Previous preset')" :title="t('Previous preset')" @click="patrol.show(index-1)"><SkipBack :size="16"/></button>
-      <button ref="patrolPause" :aria-label="paused ? t('Resume patrol') : t('Pause patrol')" :title="paused ? t('Resume patrol') : t('Pause patrol')" @click="patrol.pause"><component :is="paused ? Play : Pause" :size="16"/></button>
-      <button :aria-label="t('Next preset')" :title="t('Next preset')" @click="patrol.show(index+1)"><SkipForward :size="16"/></button>
-      <button :aria-label="t('Stop patrol')" :title="t('Stop patrol')" @click="patrol.stop(); focusPatrol()"><Square :size="16"/>{{ t('Stop') }}</button>
+      <GalleryHorizontalEnd :size="18" aria-hidden="true"/><strong :title="current.name">{{ current.name }}</strong>
+      <span>{{ index+1 }} / {{ groups.length }}</span><span class="patrol-countdown">{{ t('{a} s', { a: remaining }) }}</span>
+      <button :aria-label="t('Previous preset')" :title="t('Previous preset')" @click="touchPatrolAudio(); patrol.show(index-1)"><SkipBack :size="16"/></button>
+      <button ref="patrolPause" :aria-label="paused ? t('Resume patrol') : t('Pause patrol')" :title="paused ? t('Resume patrol') : t('Pause patrol')" @click="touchPatrolAudio(); patrol.pause()"><component :is="paused ? Play : Pause" :size="16"/></button>
+      <button :aria-label="t('Next preset')" :title="t('Next preset')" @click="touchPatrolAudio(); patrol.show(index+1)"><SkipForward :size="16"/></button>
+      <button :aria-label="t('Stop patrol')" :title="t('Stop patrol')" @click="patrol.stop(); focusPatrol()"><Square :size="16"/></button>
     </div>
     <template v-else>
-    <button type="button" class="sidebar-toggle compact-toggle" :aria-expanded="!compact" :title="compact ? t('Show layout bar') : t('Hide layout bar')" :aria-label="compact ? t('Show layout bar') : t('Hide layout bar')" @click="cancel(); compact = !compact">
-      <PanelLeft/>
-    </button>
-    <nav v-show="!compact" :aria-label="t('Stream wall layouts')"><button v-for="n in layouts" :key="n" type="button"
+    <nav :aria-label="t('Stream wall layouts')"><button v-for="n in layouts" :key="n" type="button"
       :aria-label="layoutName(n)" :title="layoutName(n)" :aria-pressed="layout === n" @click="resizeWall(n)" :disabled="!ready">
       <span aria-hidden="true" class="layout-glyph" :class="'layout-' + n" :style="{'--cols': columns[layouts.indexOf(n)]}"><i v-for="i in n" :key="i"></i></span>{{ n }}
     </button></nav>
-    <p v-show="!compact">{{ activeCount }} / {{ layout }}</p>
+    <p>{{ activeCount }} / {{ layout }}</p>
     </template>
-    <MasterVolume v-if="running || !compact" :disabled="!ready" :muted="effectiveMute" @toggle="toggleWallMute" @volume="patrol.setVolume"/>
-    <button v-show="!running && !compact" type="button" class="clear-layout" :disabled="!activeCount || allLocked" :title="t('Close all streams in this layout')" :aria-label="t('Close all streams in this layout')" @click="clearLayout"><CircleStop :size="18" aria-hidden="true"/></button>
-    <button v-if="!running" ref="patrolOpen" class="patrol-open" :aria-label="t('Patrol')" :title="t('Patrol')" :disabled="!ready" @click="drawer?.open()"><RefreshCw :size="17"/><span>{{ t('Patrol') }}</span></button>
+    <MasterVolume :disabled="!ready" :muted="effectiveMute" @toggle="toggleWallMute" @volume="patrol.setVolume"/>
+    <button v-if="!running" type="button" class="clear-layout" :disabled="!activeCount || allLocked" :title="t('Close all streams in this layout')" :aria-label="t('Close all streams in this layout')" @click="clearLayout"><CircleStop :size="18" aria-hidden="true"/></button>
+    <button v-if="!running" ref="patrolOpen" class="patrol-open" :aria-label="t('Patrol')" :title="t('Patrol')" :disabled="!ready" @click="drawer?.open()"><GalleryHorizontalEnd :size="18" aria-hidden="true"/></button>
+    <slot name="open-wall"/>
     <button v-if="chatLogin" type="button" class="sidebar-toggle chat-toggle" aria-controls="chat-pane"
       :aria-expanded="!chatHidden" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="chatHidden = !chatHidden"><PanelLeft/></button>
     <WindowPin/>
@@ -1331,10 +1614,10 @@ const canRenameWall = () => !!window.casterRenameWall
     :docked="zoomChat" :raid-text="raidText" @dismiss="dismiss"/>
 
   <div class="wall-row" :class="{'zoom-chat':zoomChat}">
-  <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @keydown="navigateWall"
+  <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @pointerdown.capture="running && !playerPreferences.audio_follows_selection && touchPatrolAudio()" @keydown.capture="navigateWall" @focusout="clearCandidateOnFocusOut"
     @paste="($event.target !== wallElement || !navigatingFromBlank) && pasteLink($event)" :class="['layout-' + displayLayout, {'larger-grid':largerGrid, dragging:linkTarget || linkBackground, 'wall-link-target':linkBackground && !allLocked && slots.includes('')}]" :style="{'--cols': largerGrid?.columns ?? cols, '--larger-rows': largerGrid?.rows}">
   <StreamTile v-for="{slot,id,login,audio:volume} in tiles" :key="id" :data-player-id="id" :manual="manual[slot-1] ?? ''"
-    :focused="focusedId === id" :focus-mute="slotAudioMute(slot)" @toggle-focus-audio="toggleSlotAudio(slot)" @select="selectTile(slot)"
+    :focused="focusedId === id" @failed="failed => failed ? failedPlayers.set(id,login) : failedPlayers.delete(id)" @volume="patrol.setPatrolVolume(slot,$event)" :focus-mute="slotAudioMute(slot)" @toggle-focus-audio="toggleSlotAudio(slot,$event)" @select="selectTileSurface(slot, $event)"
     :start-paused="pausedPlayers.get(id) === login" @suspend="suspendPlayer(id,login,$event)"
     @update:manual="slot && !refuseEdit() && (manual[slot-1] = quality($event))" :audio="volume" :style="{order:slot, gridArea:largerGrid?.areas.get(slot)}"
     :can-enlarge-partially="!!slot && canUseLargerSlot && !zoomed" :larger="slot > 0 && largerSlot === slot" @toggle-larger="toggleLargerSlot(slot)"
@@ -1344,12 +1627,13 @@ const canRenameWall = () => !!window.casterRenameWall
     :channel-title="channelTitle(login)" :stream-title="streams.get(login)?.title" :viewers="slot ? viewers(login) : undefined" :channel-avatar="channelAvatar(login)"
     :link-preview="slot > 0 && !locks.has(slot) && linkTarget === slot" :chat-open="tabs.includes(login)"
     :smaller-layout="running ? undefined : smallerLayout" @move="grabTile($event,slot-1)" @native-move="grabTile($event,slot-1)" @reduce="markChange('menu'); reduceLayout()" @menu-change="markChange('menu')"
-    @video-click="(count, tile) => videoClick(slot, count, tile)" @follow="followClicks(login)" @chat="openChat(slot)" @notify="notify"
-    :class="{'link-target':slot && !locks.has(slot) && linkTarget === slot, 'drop-target':slot && !locks.has(slot) && !running && (ghost?.type === 'group' ? highlights.has(slot-1) : ghost?.type === 'tile' && target === slot-1), parked:!slot}"/>
+    @video-click="(count, tile) => videoClick(slot, count, tile)" @follow="followHeading(slot)" @chat="openChat(slot)" @notify="notify"
+    :class="{focused:running && slotAudioMute(slot) === false, candidate:slot && candidate === slot, 'link-target':slot && !locks.has(slot) && linkTarget === slot, 'drop-target':slot && !locks.has(slot) && !running && (ghost?.type === 'group' ? highlights.has(slot-1) : ghost?.type === 'tile' && target === slot-1), parked:!slot}"/>
   <span v-if="linkBackground" v-place-wall-drop="wallSize" class="channel-drop-label wall-drop-label" :class="{muted:allLocked || !slots.includes('')}">{{ allLocked ? t('All stream slots are locked.') : slots.includes('') ? t('Add as new slot') : t('All 64 slots are in use.') }}</span>
   <slot name="wall"/>
 </div>
 <p v-else-if="!supportedSource">{{ t('Open the viewing page from the CasterWall app.') }}</p>
+<span class="visually-hidden" role="status">{{ candidate && candidateLogin ? t('Slot {a}, {b}. Press Enter to select.', {a:candidate + slotBase,b:channelTitle(candidateLogin)}) : '' }}</span>
   <aside v-if="chatLogin" id="chat-pane" class="chat-pane" :inert="chatHidden || (!!zoomed && !zoomChat)" aria-labelledby="chat-heading" @keydown.esc.stop="closeChat()">
     <ChatTabs v-model="chatLogin" @choose="focusChatStream" :tabs="tabs" :rosters="rosters" :unavailable="running || !ready" @add="addDockedChannel($event, false)" @reorder="tabs = $event" :title="channelTitle" :avatar="channelAvatar"/>
     <div class="chat-heading">
@@ -1360,7 +1644,7 @@ const canRenameWall = () => !!window.casterRenameWall
       <button ref="closeButton" :disabled="popoutTimers.has(chatLogin)" type="button" :aria-label="t('Close chat')" :title="t('Close chat')" @click="closeChat()"><X :size="18" aria-hidden="true"/></button></div>
     <p v-if="popoutError" class="popout-status" role="status">{{ popoutError }}</p>
     <GuestChat v-if="guest" :key="chatLogin" :login="chatLogin"/>
-    <LiveChat v-else ref="liveChat" @profile="(...args) => emit('profile', ...args)" :key="chatLogin" :login="chatLogin"/>
+    <LiveChat v-else ref="liveChat" @profile="(...args) => emit('profile', ...args)" :key="chatLogin" :login="chatLogin" :stripes="activeStripes"/>
   </aside>
   </div>
   </div>

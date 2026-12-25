@@ -13,11 +13,11 @@ export interface PlaybackFailure {
 }
 declare global { interface Window { casterPlaybackFailure?: (failure: PlaybackFailure) => void } }
 
-export interface PlayerPreferences { volume_follow: 'tile' | 'channel'; audio_follows_selection: boolean; native: boolean; debug: boolean; raid: 'auto' | 'ask' | 'off'; live_alert: boolean; live_sound: boolean; theme: Theme; appearance?:Appearance }
+export interface PlayerPreferences { volume_follow: 'tile' | 'channel'; audio_follows_selection: boolean; enlarge_selected_slot: boolean; native: boolean; debug: boolean; raid: 'auto' | 'ask' | 'off'; live_alert: boolean; live_sound: boolean; theme: Theme; appearance?:Appearance }
 declare global { interface Window { casterPlayer?: { base: string; preferences: PlayerPreferences; save: (preferences: PlayerPreferences) => void } } }
 
 export const playerAvailable = ref(false)
-export const playerPreferences = ref({ volume_follow: 'tile', audio_follows_selection: false, native: false, debug: false, raid: 'auto', live_alert: true, live_sound: true, theme: activeTheme.value, appearance:window.initialAppearance } as PlayerPreferences)
+export const playerPreferences = ref({ volume_follow: 'tile', audio_follows_selection: false, enlarge_selected_slot: false, native: false, debug: false, raid: 'auto', live_alert: true, live_sound: true, theme: activeTheme.value, appearance:window.initialAppearance } as PlayerPreferences)
 
 function hydrate() {
   const player = window.casterPlayer

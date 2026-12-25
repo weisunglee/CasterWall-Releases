@@ -194,8 +194,10 @@ onBeforeUnmount(() => {
       <template #sidebar="{ session, visibleLogins, guestChannels, groupTarget, grabbing, ghost, cancel, choose, addStreams, grab, nativeGrab }">
         <ChannelSidebar ref="sidebar" @session="session" :visible-logins="visibleLogins" :guest-channels="guestChannels" :target="groupTarget" :grabbing="grabbing" :drag="ghost" @cancel="cancel" :expanded="showSidebar" @names="names = $event" @avatars="avatars = $event" @notify="notify" @toggle="cancel(); toggleSidebar()" @choose="choose" @add="addStreams" @grab="grab" @native-grab="nativeGrab"/>
       </template>
+      <template #open-wall>
+        <button type="button" class="open-wall" :disabled="!canOpenWall" :title="t('Open another stream wall')" :aria-label="t('Open another stream wall')" @click="openWall"><MonitorPlus :size="18" aria-hidden="true"/></button>
+      </template>
       <template #toolbar>
-        <button type="button" :disabled="!canOpenWall" :title="t('Open another stream wall')" :aria-label="t('Open another stream wall')" @click="openWall"><MonitorPlus :size="18" aria-hidden="true"/></button>
         <div v-show="!immersive" ref="inboxButtons" class="toolbar-inboxes">
           <NotificationCenter ref="notifications" :history="history" :unread="unread" @open="openNotifications" @clear="clear" @read="readAll" @select="selectNotice"/>
           <WhisperToolbar :suppressed="immersive" :leave-immersive="leaveImmersive" ref="whispers" :chat-blocked="() => wall?.whisperBlocked ?? false" @open="openWhispers"/>

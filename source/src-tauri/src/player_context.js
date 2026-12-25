@@ -10,11 +10,15 @@
   let master = new URL(location.href).searchParams.get('muted') === 'true'
   let startupMute = master
   let focusMute
+  let patrol = false
   function baseVolume(media) {
     const level = levels.get(media)
     return level && level.output === media.volume ? level.base : media.volume
   }
   function applyAudio(media, base = baseVolume(media)) {
+    if (patrol && !manual.has(media)) {
+      manual.set(media, {paused:media.paused, volume:baseVolume(media), muted:previous.get(media) ?? media.muted})
+    }
     const output = base * gain
     if (media.volume !== output) media.volume = output
     levels.set(media, {base, output:media.volume})
@@ -30,47 +34,50 @@
   }
   addEventListener('message', event => {
     if (event.source !== parent || event.origin !== host || event.data?.login !== login) return
-    if (event.data.type === 'cw-patrol' && typeof event.data.active === 'boolean') {
-      document.querySelectorAll('video,audio').forEach(media => {
-        if (event.data.active) {
-          manual.set(media, {paused:media.paused, volume:baseVolume(media), muted:previous.get(media) ?? media.muted})
-        } else if (manual.has(media)) {
-          const state = manual.get(media)
-          manual.delete(media)
-          previous.set(media,state.muted)
-          applyAudio(media,state.volume)
-          if (state.paused) media.pause()
-          else if (media.paused) void media.play().catch(() => {})
-        }
-      })
-      return
-    }
     if (event.data.type !== 'cw-master-mute' || typeof event.data.muted !== 'boolean') return
     const value = event.data.gain
     if (value !== undefined) {
       if (!Number.isFinite(value) || value <= 0 || value > 1) return
       gain = value
     }
+    patrol = event.data.patrol === true
     master = event.data.muted
     focusMute = typeof event.data.focusMute === 'boolean' ? event.data.focusMute : undefined
-    document.querySelectorAll('video,audio').forEach(media => applyAudio(media))
+    document.querySelectorAll('video,audio').forEach(media => {
+      const state = !patrol && manual.get(media)
+      if (state) {
+        manual.delete(media)
+        previous.set(media,state.muted)
+        applyAudio(media,state.volume)
+        if (state.paused) media.pause()
+        else if (media.paused) void media.play().catch(() => {})
+      } else applyAudio(media)
+    })
   })
   for (const name of ['loadstart','play','playing','volumechange']) {
     addEventListener(name, event => {
-      if (event.target instanceof HTMLMediaElement) applyAudio(event.target)
+      const media = event.target
+      if (!(media instanceof HTMLMediaElement)) return
+      applyAudio(media)
     }, true)
   }
   parent.postMessage({type:'cw-audio-ready',login},host)
   const videos = new Map()
+  let failed = false
   function report() {
-    parent.postMessage({ type: 'cw-playback', login, playing: [...videos.values()].some(sample => sample.advanced) }, host)
+    parent.postMessage({ type: 'cw-playback', login, failed, active: videos.size > 0, playing: [...videos.values()].some(sample => sample.advanced) }, host)
   }
   for (const name of ['playing', 'pause', 'ended', 'waiting', 'seeking', 'emptied', 'error']) {
     addEventListener(name, event => {
       const video = event.target
       if (!event.isTrusted || !(video instanceof HTMLVideoElement)) return
-      if (name === 'playing') videos.set(video, { time: video.currentTime, advanced: false })
-      else videos.delete(video)
+      if (name === 'playing') {
+        failed = false
+        videos.set(video, { time: video.currentTime, advanced: false })
+      } else {
+        videos.delete(video)
+        if (!videos.size && (name === 'ended' || name === 'error')) failed = true
+      }
       report()
     }, true)
   }

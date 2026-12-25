@@ -32,6 +32,7 @@ import PinDialog from './PinDialog.vue'
 import Conversation from './Conversation.vue'
 import CommandPanel from './CommandPanel.vue'
 import { useCommands, commands, availability, commandText, type Fields } from './chatCommands'
+import { chatStripes } from './chatStripes'
 import type { Cheermote } from './cheermotes'
 import { chatParts, historyEmotes, twitchImage, type ProfileRoom } from './chatParts'
 import { useMentions } from './chatMentions'
@@ -103,7 +104,7 @@ function closeUsers() {
   usersOpen.value = false
   usersButton.value?.focus()
 }
-const props = defineProps<{ login: string; detached?: boolean }>()
+const props = defineProps<{ login: string; detached?: boolean; stripes?: ReturnType<typeof chatStripes<string>> }>()
 
 const room = ref<Room | null>(null)
 const pins = computed(() => room.value?.official_pins ?? room.value?.viewer_pins?.map(pin => ({...pin, editable:false})) ?? [])
@@ -147,6 +148,8 @@ const timeline = computed(() => {
   }
   return rows
 })
+const assignStripes = props.stripes ?? chatStripes<string>()
+const stripes = computed(() => assignStripes(timeline.value.filter(row => !row.compact), row => row.line.id))
 const linesById = computed(() => new Map(timeline.value.map(({line}) => [line.id, line])))
 const lastSaved = computed(() => timeline.value.map(row => row.saved).lastIndexOf(true))
 function clearBackfill() {
@@ -1087,7 +1090,7 @@ onBeforeUnmount(() => {
         <template v-for="({line, saved, entry, compact}, index) in timeline" :key="line.id">
           <small v-if="compact && entry" :data-line-id="line.id" :data-delivery="entry.status" role="status">{{ reason(entry) }}</small>
           <ChatLine v-else-if="entry" :login="props.login" :line="line" :badges="room?.badges" :nickname="nickname(line)"
-            :data-line-id="line.id" :data-delivery="entry.status" :class="{sending:pendingPost(entry)}"
+            :data-line-id="line.id" :data-delivery="entry.status" :class="{sending:pendingPost(entry), 'chat-striped': stripes.get(line.id)}"
             :timestamps="preferences.timestamps" :parts="mediaParts(line,true)">
             <ChatReplyPreview v-if="original(entry)" :author="original(entry)!.author" :body="original(entry)!.text"
               :parent="original(entry)" :catalog="room?.catalog" :known="knownEmotes"/>
@@ -1105,7 +1108,7 @@ onBeforeUnmount(() => {
               </span>
             </template>
           </ChatLine>
-          <ChatLine v-else @pointerenter="watchActions" @pointerleave="unwatchActions" @focusin="watchActions" @focusout="unwatchActions" @conversation="speaker = line" :login="props.login" :data-line-id="line.id" :line="line" :badges="room?.badges"
+          <ChatLine v-else :class="stripes.get(line.id) ? 'chat-striped' : ''" @pointerenter="watchActions" @pointerleave="unwatchActions" @focusin="watchActions" @focusout="unwatchActions" @conversation="speaker = line" :login="props.login" :data-line-id="line.id" :line="line" :badges="room?.badges"
             :clip-actor="!saved ? room?.actor : undefined" :aria-live="saved ? 'off' : undefined" :timestamps="preferences.timestamps && !line.received_only && !!line.timestamp && Number.isFinite(Date.parse(line.timestamp))" :parts="mediaParts(line, saved)" :nickname="nickname(line)" :openable="!saved" :own-mention-names="ownMentionNames" :actor="room?.actor" @profile="openProfile" @enlarge="preview?.open($event)">
             <template v-if="!saved && !line.deleted">
               <ChatReplyPreview v-if="line.reply" :author="line.reply.parent_user_name" :body="line.reply.parent_message_body"

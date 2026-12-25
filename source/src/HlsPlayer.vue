@@ -11,6 +11,9 @@ import { Pause } from 'pulsoicon-vue/icons/pause'
 import { Volume2 } from 'pulsoicon-vue/icons/volume-2'
 import { VolumeX } from 'pulsoicon-vue/icons/volume-x'
 import { Expand } from 'pulsoicon-vue/icons/expand'
+import { ExternalLink } from 'pulsoicon-vue/icons/external-link'
+import { RefreshCw } from 'pulsoicon-vue/icons/refresh-cw'
+import { openChatLink } from './chatLinks'
 import { Shrink } from 'pulsoicon-vue/icons/shrink'
 import QualityMenu from './QualityMenu.vue'
 import Hls, { FetchLoader, type ErrorData, type HlsConfig, type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from 'hls.js'
@@ -18,17 +21,32 @@ import { masterMuted, masterVolume, switchingWall, playbackPath, playerPreferenc
 import { announcesBreak, createLivePace, CROWDED_FLOOR, dateAt, DWELL, finishedEnd, GRACE, lingerTarget, LINGER_LIMIT, lingerPool, listsAhead, liveTarget, loadStep, MAX_BEHIND, PACED_STREAMS, pauseAllowance, RESUME_BUFFER, SELECTED_FLOOR, SETTLE, strained, UNSELECTED_FLOOR } from './livePace'
 
 const props = defineProps<{ slotNumber:number; focused:boolean; zoomLabel:string; startPaused:boolean; patrol:boolean; background:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; login: string; zoom: boolean }>()
-const emit = defineEmits<{ zoom: []; toggleFocusAudio: []; suspend: [paused: boolean] }>()
-type Status = 'queued' | 'paused' | 'loading' | 'playing' | 'offline' | 'error'
+const emit = defineEmits<{ zoom: []; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean] }>()
+type Status = 'queued' | 'paused' | 'loading' | 'playing' | 'offline' | 'error' | 'subscriberOnly'
 const mediaKey = ref(0)
 const video = ref<HTMLVideoElement>()
 const status = ref<Status>('loading')
+watch(status, state => {
+  if (state === 'playing') emit('failed',false)
+  else if (['offline','error','subscriberOnly'].includes(state)) emit('failed',true)
+})
 const paused = ref(props.startPaused)
 let settledBudget: number | undefined
 let lastLevels: Hls['levels'] = []
 let lastCap = -1
 const largerSlot = inject(largerQualitySlot, ref<number>())
 let unregisterQuality: (() => void) | undefined
+
+function countStream(active: boolean) {
+  if (active && !unregisterQuality) {
+    streams.value++
+    unregisterQuality = registerQualityPicture(readPicture)
+  } else if (!active && unregisterQuality) {
+    streams.value--
+    unregisterQuality()
+    unregisterQuality = undefined
+  }
+}
 
 function readPicture() {
   const element = video.value
@@ -229,6 +247,8 @@ function setPlaying(active: boolean) {
 }
 
 function stop() {
+  nativeFailure?.abort()
+  nativeFailure = undefined
   sampling?.abort()
   sampling = undefined
   generation++
@@ -255,9 +275,9 @@ function stop() {
   }
 }
 
-function fail(reason: string, data?: ErrorData) {
+function fail(reason: string, data?: ErrorData, code = data?.response?.code ?? 0) {
   if (!running) return
-  const code = data?.response?.code ?? 0
+  const subscriberOnly = reason === 'subscriberOnly'
   const offline = code === 404
   failure = code ? `${reason} HTTP ${code}` : reason
   if (!paused.value) {
@@ -276,6 +296,14 @@ function fail(reason: string, data?: ErrorData) {
     status.value = 'paused'
     return
   }
+  if (subscriberOnly) {
+    status.value = 'subscriberOnly'
+    countStream(false)
+    attempts = 0
+    retry = setTimeout(retryNow, 300000)
+    return
+  }
+  countStream(true)
   status.value = offline ? 'offline' : 'error'
   const delay = Math.min(60000, (offline ? 30000 : 3000) * 2 ** attempts)
   attempts = Math.min(attempts + 1, 5)
@@ -305,6 +333,21 @@ function reset() {
   schedule()
 }
 
+let nativeFailure: AbortController | undefined
+
+async function failNative(reason: string) {
+  if (!running || !path || nativeFailure) return
+  const controller = nativeFailure = new AbortController()
+  const token = generation
+  let restricted = false
+  try {
+    const response = await fetch(`${path}debug.json`, { signal: controller.signal })
+    restricted = response.ok && (await response.json()).status === 403
+  } catch {}
+  if (token === generation) fail(restricted ? 'subscriberOnly' : reason, undefined, restricted ? 403 : 0)
+  if (nativeFailure === controller) nativeFailure = undefined
+}
+
 async function play() {
   const element = video.value
   if (!element || !running || paused.value) return
@@ -314,12 +357,14 @@ async function play() {
   try {
     await element.play()
   } catch {
-    if (token !== generation || paused.value) return
+    if (token !== generation || paused.value || nativeFailure) return
     element.muted = true
     silenced.value = true
     await element.play().catch(() => {})
   }
-  if (token === generation && element.paused && !paused.value) fail('playBlocked')
+  if (token !== generation || !element.paused || paused.value) return
+  if (hls) fail('playBlocked')
+  else void failNative('playBlocked')
 }
 
 function cap(initial = false) {
@@ -387,6 +432,7 @@ function start() {
     })
     player.on(Hls.Events.MANIFEST_PARSED, () => {
       if (player !== hls) return
+      countStream(true)
       applyQuality(true)
       player.startLoad()
       void play()
@@ -403,7 +449,9 @@ function start() {
     player.on(Hls.Events.ERROR, (_, data) => {
       if (hls !== player) return
       if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) lowBlockedUntil = performance.now() + 60000
-      if (data.fatal) fail(data.details, data)
+      const playlistError = data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR
+      if (playlistError && data.response?.code === 403) fail('subscriberOnly', data)
+      else if (data.fatal) fail(data.details, data)
     })
     player.loadSource(url)
     player.attachMedia(element)
@@ -418,6 +466,7 @@ function playing() {
   release?.()
   release = undefined
   paused.value = false
+  countStream(true)
   status.value = 'playing'
   pace.recovered(performance.now())
   lastTime = video.value.currentTime
@@ -529,7 +578,7 @@ function mediaEvent(event: Event) {
     case 'pause': pace.reset(); return setPlaying(false)
     case 'seeked': lastTime = element.currentTime; break
     case 'ended': return fail('ended')
-    case 'error': if (!hls && element.error) fail('videoElement')
+    case 'error': if (!hls && element.error) void failNative('videoElement')
   }
 }
 function togglePlay() {
@@ -569,6 +618,13 @@ watch(() => props.patrol, active => {
 function toggleMute() {
   if (masterMuted.value || props.silence) return
   if (props.focusMute !== undefined) {
+    if (props.patrol) {
+      const restore = !props.audio.volume || silenced.value
+      if (!props.audio.volume) emit('volume', props.audio.previous)
+      emit('toggleFocusAudio', restore)
+      silenced.value = false
+      return
+    }
     const wasZero = props.audio.volume === 0
     if (wasZero) props.audio.volume = props.audio.previous
     if (wasZero || props.focusMute || silenced.value) props.audio.muted = false
@@ -582,6 +638,12 @@ function toggleMute() {
 }
 function setVolume(event: Event) {
   const value = (event.target as HTMLInputElement).valueAsNumber
+  if (props.patrol) {
+    if (props.focusMute === undefined) props.audio.muted = value === 0
+    emit('volume', value)
+    silenced.value = false
+    return
+  }
   props.audio.volume = value
   if (value > 0) props.audio.previous = value
   props.audio.muted = value === 0
@@ -645,8 +707,7 @@ function toLive() {
 }
 
 onMounted(() => {
-  streams.value++
-  unregisterQuality = registerQualityPicture(readPicture)
+  countStream(true)
   observer = new ResizeObserver(() => {
     if (largerSlot.value && !zoomed.value) qualityGeometry.value++
     else resize()
@@ -664,15 +725,14 @@ watch(() => props.background, () => {
 })
 onBeforeUnmount(() => {
   emit('suspend', paused.value)
-  streams.value--
-  unregisterQuality?.()
+  countStream(false)
   observer.disconnect()
   clearTimeout(resizeTimer)
   clearInterval(monitor)
   clearInterval(ticker)
   stop()
 })
-watch(() => props.login, () => { lastLevels = []; lastCap = -1; qualityGeometry.value++; silenced.value = false; stressedUntil = 0; paused.value = false; reset() })
+watch(() => props.login, () => { lastLevels = []; lastCap = -1; countStream(true); qualityGeometry.value++; silenced.value = false; stressedUntil = 0; paused.value = false; reset() })
 watch([() => playerPreferences.value.debug, streams], ([enabled]) => {
   clearInterval(ticker)
   debug.value = []
@@ -689,7 +749,14 @@ watch(() => props.login, () => { source = undefined; failure = ''; restarts = -1
       @playing="mediaEvent" @waiting="mediaEvent" @pause="mediaEvent" @seeking="mediaEvent" @timeupdate="mediaEvent"
       @seeked="mediaEvent" @ended="mediaEvent" @error="mediaEvent"></video>
     <p v-if="status !== 'playing' && !paused" class="player-status" role="status">
-      <span v-if="status === 'offline' || status === 'error'">
+      <span v-if="status === 'subscriberOnly'" class="subscriber-status">
+        <span class="subscriber-label">{{ t('Subscribers only') }}</span>
+        <span class="subscriber-actions">
+          <button type="button" :aria-label="t('Open channel on Twitch')" :title="t('Open channel on Twitch')" @click="openChatLink($event, login, 'https://www.twitch.tv/' + login)"><ExternalLink :size="14" aria-hidden="true"/></button>
+          <button type="button" :aria-label="t('Retry now')" :title="t('Retry now')" @click="retryNow"><RefreshCw :size="14" aria-hidden="true"/></button>
+        </span>
+      </span>
+      <span v-else-if="status === 'offline' || status === 'error'">
         {{ t('{a}. Retrying automatically', { a: status === 'offline' ? t('Channel offline') : t('Playback failed') }) }}
         <button type="button" @click="retryNow">{{ t('Retry now') }}</button>
       </span>

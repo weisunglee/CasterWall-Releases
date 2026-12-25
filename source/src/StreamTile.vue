@@ -35,7 +35,7 @@ const props = defineProps<{
 const counts = new Intl.NumberFormat(locale.value)
 const windowCanMove = () => !!window.casterMoveSlot
 const lockLabel = computed(() => props.locked ? t('Unlock channel') : t('Lock channel'))
-const emit = defineEmits<{toggleLarger: []; toggleLock: []; menuChange: []; select: []; toggleFocusAudio: []; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
+const emit = defineEmits<{toggleLarger: []; toggleLock: []; menuChange: []; select: [count: number]; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
 const tile = ref<HTMLElement>()
 const menuButton = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
@@ -147,19 +147,41 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur',dismissMenu)
 })
 const frame = ref<HTMLIFrameElement>()
+const frameActive = ref(false)
+watch(frame, () => { frameActive.value = false }, {flush:'sync'})
+watch([native, fits, () => props.patrol, () => props.background, frameActive, frame], ([builtin, , patrol, background, active], _, cleanup) => {
+  if (builtin || !patrol || background) return
+  const space = playerSpace.value
+  const tooSmall = !!space && (space.clientWidth < 400 || space.clientHeight < 300)
+  if (tooSmall) {
+    emit('failed',true)
+    return
+  }
+  if (active) {
+    emit('failed',false)
+    return
+  }
+  const timer = window.setTimeout(() => emit('failed',true), 7000)
+  cleanup(() => clearTimeout(timer))
+}, {flush:'post'})
 const frameMuted = computed(() => switchingWall.value || masterMuted.value || props.background || props.silence || !fits.value)
 function syncFrameAudio() {
   const space = playerSpace.value
   if (!space || !frame.value) return
   const muted = frameMuted.value || space.clientWidth < 400 || space.clientHeight < 300
-  frame.value.contentWindow?.postMessage({type:'cw-master-mute', login:channel.value, muted, focusMute:props.focusMute, gain:masterVolume.value / 100}, 'https://player.twitch.tv')
+  const focusMute = props.focusMute
+  frame.value.contentWindow?.postMessage({type:'cw-master-mute', login:channel.value, muted, focusMute,
+    patrol:props.patrol, gain:masterVolume.value / 100}, 'https://player.twitch.tv')
 }
-watch([frameMuted,masterVolume,() => props.focusMute],syncFrameAudio,{flush:'sync'})
+watch([frameMuted,masterVolume,() => props.focusMute, () => props.patrol],syncFrameAudio)
 function receivePlayback(event: MessageEvent) {
-  if (event.origin === 'https://player.twitch.tv' && event.source === frame.value?.contentWindow &&
-      event.data?.type === 'cw-audio-ready' && event.data.login === channel.value) syncFrameAudio()
-  if (event.origin === 'https://player.twitch.tv' && frame.value && event.source === frame.value.contentWindow &&
-    event.data?.type === 'cw-playback' && event.data.login === channel.value) {
+  if (event.origin !== 'https://player.twitch.tv' || !frame.value || event.source !== frame.value.contentWindow ||
+    event.data?.login !== channel.value) return
+  if (event.data.type === 'cw-audio-ready') syncFrameAudio()
+  if (event.data.type === 'cw-playback') {
+    frameActive.value = event.data.active === true || event.data.playing === true
+    if (event.data.failed === true) emit('failed',true)
+    else if (frameActive.value && fits.value) emit('failed',false)
     playbackState(frame.value, event.data.playing === true && fits.value ? channel.value : undefined)
   }
 }
@@ -183,9 +205,6 @@ const channel = defineModel<string>({ required: true })
 watch(channel, () => { started.value = '' })
 watch(() => props.background, hidden => {
   if (hidden && zoom.value) zoomed.value = undefined
-})
-watch(() => props.patrol, active => {
-  frame.value?.contentWindow?.postMessage({type:'cw-patrol', login:channel.value, active}, 'https://player.twitch.tv')
 })
 watch(switchingWall, active => {
   if (active) {
@@ -255,9 +274,8 @@ function follow(event: MouseEvent) {
     emit('videoClick', event.detail, tile.value)
     return
   }
-  if (event.detail !== 1) return
-  if (!props.patrol) emit('select')
-  emit('follow')
+  emit('select', event.detail)
+  if (event.detail === 1) emit('follow')
 }
 
 function openChat() {
@@ -341,7 +359,7 @@ function submit() {
 
 <template>
   <section ref="tile" class="tile" :class="[{zoom, focused, blocked, editing, cinema: zoom && native && !editing, menuOpen}, parts.map(part => part.tileClass)]" @contextmenu="contextMenu"
-    @keydown.enter="($event.target as Element).closest('h2') && !patrol && !zoomed && emit('select')"
+    @keydown.enter="($event.target as Element).closest('h2') && !zoomed && emit('select', 0)"
     @pointerdown.capture="startFollow" @pointermove="trackFollow" @pointercancel="cancelFollow" @click="follow" :aria-label="t('Slot {a}', { a: slotNumber + slotBase })">
     <Ban v-if="blocked" class="no-drop" :size="30" aria-hidden="true"/>
     <form v-if="!patrol && !locked && (editing || !channel)" class="tile-bar" novalidate @submit.prevent="submit">
@@ -378,7 +396,7 @@ function submit() {
       <button v-if="!patrol" class="tile-action lock-action" type="button" :aria-pressed="locked" :aria-label="lockLabel" :title="lockLabel"
         @click.stop="emit('toggleLock')"><component :is="locked ? Lock : LockOpen" :size="16" aria-hidden="true"/></button>
       <button class="tile-action secondary" type="button" :aria-label="copied ? t('URL copied') : t('Copy URL')" :title="copied ? t('URL copied') : t('Copy URL')" @click="copy"><Check v-if="copied" :size="16"/><Copy v-else :size="16"/></button>
-      <button v-if="!native && focusMute !== undefined" type="button" class="tile-action" :disabled="masterMuted" :aria-pressed="focusMute"
+      <button v-if="!native && focusMute !== undefined" type="button" class="tile-action" :disabled="masterMuted || silence" :aria-pressed="focusMute"
         :aria-label="focusMute ? t('Unmute') : t('Mute')" :title="focusMute ? t('Unmute') : t('Mute')" @click="emit('toggleFocusAudio')"><component :is="focusMute ? VolumeX : Volume2" :size="16"/></button>
       <button v-if="!patrol && !locked" ref="editButton" class="tile-action secondary" type="button" :aria-label="t('Edit URL')" :title="t('Edit URL')" @click="beginEdit"><Check v-if="saved === channel" :aria-label="t('Saved')" :size="16"/><Pencil v-else :size="16"/></button>
       <button v-if="!patrol && !locked" class="tile-action secondary remove" type="button" :aria-label="t('Close stream')" :title="t('Close stream')" @click="remove()"><Trash :size="16"/></button>
@@ -400,7 +418,7 @@ function submit() {
     </div>
     <div ref="playerSpace" class="player-space">
     <span v-if="linkPreview" class="channel-drop-label slot-drop-label">{{ channel ? t('Replace slot') : t('Add stream') }}</span>
-    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio')" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
+    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
     <iframe
       v-else-if="channel && started === channel"
       ref="frame" @load="loaded"

@@ -4,6 +4,7 @@ import { Check } from 'pulsoicon-vue/icons/check'
 import EditAction from './EditAction.vue'
 import { t } from './i18n'
 import { nextTick, ref, shallowReactive } from 'vue'
+import { GalleryHorizontalEnd } from 'pulsoicon-vue/icons/gallery-horizontal-end'
 import { RefreshCw } from 'pulsoicon-vue/icons/refresh-cw'
 import { Play } from 'pulsoicon-vue/icons/play'
 import { Pencil } from 'pulsoicon-vue/icons/pencil'
@@ -74,7 +75,12 @@ function confirm() {
     nextTick(() => dialog.value?.querySelector<HTMLButtonElement>('.row:last-child .load')?.focus())
   } else if (action.value === 'rename') groups.value[i].name = name
   else if (action.value === 'delete') groups.value.splice(i,1)
-  else if (action.value === 'update') groups.value[i] = props.snapshot(name)
+  else if (action.value === 'update') {
+    const preset = props.snapshot(name)
+    const previous = groups.value[i].audioSlot
+    if (previous && previous <= preset.layout) preset.audioSlot ??= previous
+    groups.value[i] = preset
+  }
   if (action.value !== 'delete') showSaved(String(i < 0 ? groups.value.length - 1 : i))
   reset()
 }
@@ -114,7 +120,7 @@ function change(event:Event) {
   <dialog ref="dialog" @close="emit('closed')" :aria-label="t('Patrol settings')" @click.self="dialog?.close()">
     <div class="drawer">
       <div class="heading">
-        <RefreshCw :size="25"/><h2>{{ t('Patrol settings') }}</h2>
+        <GalleryHorizontalEnd :size="25" aria-hidden="true"/><h2>{{ t('Patrol settings') }}</h2>
         <button :aria-label="t('Close patrol settings')" autofocus @click="dialog?.close()"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3L17 17M17 3L3 17" stroke="currentColor" stroke-width="1.6"/></svg></button>
       </div>
       <div class="tools">

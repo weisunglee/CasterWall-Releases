@@ -819,6 +819,7 @@ pub(super) struct Registry {
     bases: SentBases,
     changed: bool,
     places: OpenWalls,
+    patrol_audio: Vec<u8>,
     audio_fallback: bool,
     audio_muted: bool,
     reopened: bool,
@@ -851,6 +852,7 @@ impl Registry {
             pending_restore: places.open.clone(),
             load_cycle: 0,
             places,
+            patrol_audio: Vec::new(),
             audio_fallback: false,
             audio_muted: false,
             reopened: false,
@@ -911,17 +913,41 @@ impl Registry {
         {
             return Vec::new();
         }
-        self.set_audio_focus(MAIN, Some(slot))
+        self.update_audio_focus(MAIN, Some(slot))
     }
 
     pub(super) fn audio_focus_script(&self) -> String {
         let detail = self.places.audio.map(|audio| {
             serde_json::json!({"wall":audio.wall,"slot":audio.slot,"muted":self.audio_muted})
         }).unwrap_or(serde_json::Value::Null);
-        format!("window.__cwAudioFocus={detail}; window.dispatchEvent(new CustomEvent('cw-audio-focus',{{detail:window.__cwAudioFocus}}));")
+        let patrol = self
+            .patrol_audio
+            .last()
+            .map(u8::to_string)
+            .unwrap_or("undefined".into());
+        format!("window.__cwPatrolAudioWall={patrol}; window.__cwAudioFocus={detail}; window.dispatchEvent(new CustomEvent('cw-audio-focus',{{detail:window.__cwAudioFocus}}));")
+    }
+
+    pub(super) fn patrol_audio(&mut self, wall: u8, active: bool) -> Vec<Action> {
+        let before = self.patrol_audio.last().copied();
+        self.patrol_audio.retain(|&other| other != wall);
+        if active {
+            self.patrol_audio.push(wall);
+        }
+        if before == self.patrol_audio.last().copied() {
+            return Vec::new();
+        }
+        vec![Action::AudioFocus(self.audio_focus_script())]
     }
 
     pub(super) fn set_audio_focus(&mut self, wall: u8, slot: Option<u8>) -> Vec<Action> {
+        if slot.is_some_and(|slot| slot > 0) {
+            self.patrol_audio.clear();
+        }
+        self.update_audio_focus(wall, slot)
+    }
+
+    fn update_audio_focus(&mut self, wall: u8, slot: Option<u8>) -> Vec<Action> {
         let before = self.places.audio;
         if !slot.is_some_and(|slot| slot > 0) && !before.is_some_and(|audio| audio.wall == wall) {
             return Vec::new();
@@ -976,6 +1002,7 @@ impl Registry {
                 ..Report::default()
             },
         );
+        actions.extend(self.patrol_audio(wall, false));
         actions.extend(self.remember(wall, true));
         self.bases.loaded(wall);
         actions
@@ -987,7 +1014,8 @@ impl Registry {
         }
         self.renderer_save(wall);
         self.finish_restore(wall);
-        let mut actions = self.set_audio_focus(wall, Some(0));
+        let mut actions = self.patrol_audio(wall, false);
+        actions.extend(self.update_audio_focus(wall, Some(0)));
         self.full_walls.remove(&wall);
         self.invalidate_grows(wall);
         self.locks.remove(&wall);

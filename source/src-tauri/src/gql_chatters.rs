@@ -102,7 +102,7 @@ pub(crate) fn log_outcome(log: &crate::app_log::AppLog, list: &Result<Chatters>)
         ),
         Err(fault) => {
             let kind = match fault {
-                Fault::Network | Fault::Offline => "network",
+                Fault::Network | Fault::Offline | Fault::SubscriberOnly => "network",
                 Fault::Limited => "limited",
                 Fault::Invalid | Fault::Outdated => "invalid",
                 Fault::Denied | Fault::Unauthorized => "denied",

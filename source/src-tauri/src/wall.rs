@@ -36,6 +36,8 @@ pub(crate) fn valid_audio_updates(updates: &AudioUpdates) -> bool {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Group {
+    #[serde(default, rename = "audioSlot", skip_serializing_if = "Option::is_none")]
+    audio_slot: Option<u8>,
     #[serde(
         default,
         rename = "largerSlot",
@@ -140,6 +142,38 @@ fn valid_larger_slot(layout: u8, slot: u8) -> bool {
     (2..=36).contains(&layout) && LAYOUTS.contains(&layout) && (1..=layout).contains(&slot)
 }
 
+pub(crate) const PATROL_AUDIO_FILE: &str = "patrol-audio.json";
+pub(crate) type PatrolAudio = BTreeMap<u8, BTreeMap<usize, PresetAudioSlot>>;
+
+#[derive(Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PresetAudioSlot {
+    name: String,
+    layout: u8,
+    channels: [u8; 32],
+    slot: u8,
+}
+
+pub(crate) fn valid_patrol_audio(state: &PatrolAudio) -> bool {
+    state.iter().all(|(&wall, presets)| {
+        (1..=8).contains(&wall)
+            && presets.iter().all(|(&index, preset)| {
+                index < 64
+                    && preset.name.chars().count() <= 60
+                    && LAYOUTS.contains(&preset.layout)
+                    && (1..=preset.layout).contains(&preset.slot)
+            })
+    })
+}
+
+pub(crate) fn read_patrol_audio(file: &Path) -> Option<PatrolAudio> {
+    crate::settings::read(file).filter(valid_patrol_audio)
+}
+
+pub(crate) fn owns_patrol_audio(file: &Path) -> bool {
+    read_patrol_audio(file).is_some()
+}
+
 pub(crate) const LARGER_SLOTS_FOLDER: &str = "larger-slots";
 
 fn larger_slot_file(dir: &Path, number: u8) -> std::path::PathBuf {
@@ -176,11 +210,65 @@ impl Wall {
         wall.larger_slot = None;
         for preset in &mut wall.groups {
             preset.larger_slot = None;
+            preset.audio_slot = None;
         }
         wall
     }
 
-    fn restore_larger_slots(&mut self, dir: &Path, number: u8) {
+    fn restore_patrol_audio(&mut self, dir: &Path, number: u8) {
+        let mut state = read_patrol_audio(&dir.join(PATROL_AUDIO_FILE)).unwrap_or_default();
+        let mut slots = state.remove(&number).unwrap_or_default();
+        for (index, preset) in self.groups.iter_mut().enumerate() {
+            preset.audio_slot = slots
+                .remove(&index)
+                .filter(|saved| {
+                    saved.name == preset.name
+                        && saved.layout == preset.layout
+                        && saved.channels == channel_signature(&preset.urls)
+                })
+                .map(|saved| saved.slot);
+        }
+    }
+
+    fn store_patrol_audio(&self, dir: &Path, number: u8) {
+        let file = dir.join(PATROL_AUDIO_FILE);
+        let mut state = read_patrol_audio(&file).unwrap_or_default();
+        let slots = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, preset)| {
+                let slot = preset
+                    .audio_slot
+                    .filter(|slot| (1..=preset.layout).contains(slot))?;
+                Some((
+                    index,
+                    PresetAudioSlot {
+                        name: preset.name.clone(),
+                        layout: preset.layout,
+                        channels: channel_signature(&preset.urls),
+                        slot,
+                    },
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let changed = if slots.is_empty() {
+            state.remove(&number).is_some()
+        } else if state.get(&number) == Some(&slots) {
+            false
+        } else {
+            state.insert(number, slots);
+            true
+        };
+        if changed {
+            if let Err(error) = crate::settings::write(&file, &state) {
+                eprintln!("Could not save preset audio for wall {number}: {error}");
+            }
+        }
+    }
+
+    fn restore_sidecars(&mut self, dir: &Path, number: u8) {
+        self.restore_patrol_audio(dir, number);
         self.larger_slot = None;
         for preset in &mut self.groups {
             preset.larger_slot = None;
@@ -207,7 +295,8 @@ impl Wall {
         }
     }
 
-    fn store_larger_slots(&self, dir: &Path, number: u8) {
+    fn store_sidecars(&self, dir: &Path, number: u8) {
+        self.store_patrol_audio(dir, number);
         let file = larger_slot_file(dir, number);
         let slot = self
             .larger_slot
@@ -512,13 +601,20 @@ impl Wall {
         let mut wall = serde_json::from_reader::<_, Self>(file)
             .ok()
             .filter(Self::valid)?;
-        wall.restore_larger_slots(dir, 1);
+        wall.restore_sidecars(dir, 1);
         Some(wall)
     }
     fn panels(&mut self, from: &Self) {
         self.larger_slot = from
             .larger_slot
             .filter(|slot| *slot <= self.layout && (2..=36).contains(&self.layout));
+        for (kept, preset) in self.groups.iter_mut().zip(&from.groups) {
+            if kept.name == preset.name && kept.layout == preset.layout && kept.urls == preset.urls
+            {
+                kept.audio_slot = preset.audio_slot;
+                kept.audio.clone_from(&preset.audio);
+            }
+        }
         self.toolbar_collapsed = from.toolbar_collapsed;
         self.sidebar_collapsed = from.sidebar_collapsed;
         self.chat_hidden = from.chat_hidden;
@@ -547,7 +643,7 @@ impl Wall {
             WriteMode::Recovery => sync_wall_file(file.as_file())?,
         }
         file.persist(dir.join(crate::settings::WALL))?;
-        self.store_larger_slots(dir, 1);
+        self.store_sidecars(dir, 1);
         Ok(())
     }
 }
@@ -584,7 +680,7 @@ impl Walls {
         let mut walls = crate::settings::read::<Self>(&dir.join(crate::settings::WALLS))
             .filter(Self::valid)
             .unwrap_or_default();
-        walls.restore_larger_slots(dir);
+        walls.restore_sidecars(dir);
         walls
     }
     pub(crate) fn compatible(&self) -> Self {
@@ -596,9 +692,9 @@ impl Walls {
         )
     }
 
-    fn restore_larger_slots(&mut self, dir: &Path) {
+    fn restore_sidecars(&mut self, dir: &Path) {
         for (&number, wall) in &mut self.0 {
-            wall.restore_larger_slots(dir, number);
+            wall.restore_sidecars(dir, number);
         }
     }
 
@@ -668,9 +764,9 @@ impl SwapCommit {
             return Err(io::ErrorKind::InvalidData.into());
         }
         if let Some(main) = &mut commit.main {
-            main.restore_larger_slots(dir, 1);
+            main.restore_sidecars(dir, 1);
         }
-        commit.secondary.restore_larger_slots(dir);
+        commit.secondary.restore_sidecars(dir);
         Ok(Some(commit))
     }
 
@@ -705,7 +801,7 @@ impl SwapCommit {
             &self.secondary.compatible(),
         )?;
         for (&number, wall) in &self.secondary.0 {
-            wall.store_larger_slots(dir, number);
+            wall.store_sidecars(dir, number);
         }
         if let Some(open) = &self.open {
             crate::settings::write(&dir.join(crate::settings::OPEN_WALLS), open)?;
@@ -784,7 +880,7 @@ pub(crate) fn swap_saved_slots(
     } else {
         Walls::default()
     };
-    secondary.restore_larger_slots(dir);
+    secondary.restore_sidecars(dir);
     if !open.valid() || !crate::settings::fits(&dir.join(crate::settings::OPEN_WALLS), &open) {
         return Err("unavailable");
     }
@@ -919,7 +1015,7 @@ impl SavedWalls {
         updates: &AudioUpdates,
     ) -> io::Result<Option<ChannelAudio>> {
         SwapCommit::recover(dir)?;
-        if panels {
+        if panels && updates.is_empty() {
             if number == 1 {
                 wall.save_panels(dir)?;
             } else {
@@ -927,14 +1023,17 @@ impl SavedWalls {
             }
             return Ok(None);
         }
-
         self.sync(dir);
         let mut main = Wall::read(dir);
         let mut audio = self.walls.shared_audio(main.as_ref());
         for (login, update) in updates {
             if let Some(current) = audio.get_mut(login) {
-                if update.replace {
+                if update.replace || panels {
+                    let muted = current.muted;
                     *current = update.audio.clone();
+                    if panels {
+                        current.muted = muted;
+                    }
                 }
             } else {
                 if audio.len() == CHANNEL_LIMIT {
@@ -957,7 +1056,13 @@ impl SavedWalls {
         }
 
         if number == 1 {
-            wall.name = main.map(|saved| saved.name).unwrap_or_default();
+            if panels {
+                let mut kept = main.ok_or(io::ErrorKind::InvalidData)?;
+                kept.panels(&wall);
+                wall = kept;
+            } else {
+                wall.name = main.map(|saved| saved.name).unwrap_or_default();
+            }
             wall.channel_audio = audio.clone();
             wall.save_file(dir, WriteMode::Ordinary)?;
         } else {
@@ -972,7 +1077,7 @@ impl SavedWalls {
                 .map(|saved| saved.name.clone())
                 .unwrap_or_default();
             wall.channel_audio.clear();
-            self.save(dir, number, wall, false)?;
+            self.save(dir, number, wall, panels)?;
         }
         Ok(updates
             .keys()
@@ -1000,7 +1105,7 @@ impl SavedWalls {
         self.walls.0.insert(number, next);
         let stored = self.store(&dir.join(crate::settings::WALLS));
         if stored.is_ok() {
-            self.walls.0[&number].store_larger_slots(dir, number);
+            self.walls.0[&number].store_sidecars(dir, number);
         } else {
             match previous {
                 Some(wall) => self.walls.0.insert(number, wall),

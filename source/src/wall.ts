@@ -30,24 +30,25 @@ export interface SavedWall {
   masterMuted: boolean
 }
 
-function restoreAudio(slot?: TileAudio): TileAudio {
+function restoreAudio(slot?: TileAudio, preset = false): TileAudio {
   const volume = slot && Number.isFinite(slot.volume) && slot.volume >= 0 && slot.volume <= 1 ? slot.volume : 1
   const previous = slot && Number.isFinite(slot.previous) && slot.previous > 0 && slot.previous <= 1 ? slot.previous : 1
-  return { volume, muted: slot?.muted === true || volume === 0, previous: volume || previous }
+  return { volume, muted: slot?.muted === true || (!preset && volume === 0), previous: volume || previous }
 }
 
-function restoreSlots(value?: Partial<SavedWall> | null) {
+function restoreSlots(value?: Partial<SavedWall> | null, preset = false) {
   const layout = layouts.includes(Number(value?.layout)) ? Number(value?.layout) : 4
   const slots = Array.from({length: 64}, (_, i) => {
     const url = Array.isArray(value?.urls) && value.urls[i]
     return typeof url === 'string' ? parseChannel(url) : ''
   })
-  const audio = slots.map((_, i) => restoreAudio(value?.audio?.[i]))
+  const audio = slots.map((_, i) => restoreAudio(value?.audio?.[i], preset))
   const manual = slots.map((login,i) => login ? quality(value?.manual?.[i]) : '')
   return { layout, slots, audio, manual, masterMuted: value?.masterMuted === true }
 }
 
 export interface Group {
+  audioSlot?: number
   largerSlot?: number
   name: string
   layout: number
@@ -77,14 +78,32 @@ export function compactOrder(slots: string[], layout: number, locks = new Set<nu
   let next = 0
   const order = Array.from({length:layout}, (_,i) => locks.has(i + 1) ? i : movable[next++])
   if (order.every((source, target) => source === target)) return
+  return slotOrder(slots, order)
+}
+
+function slotOrder(slots: string[], order: number[]) {
   const destination = slots.map((_, i) => i)
   order.forEach((source, target) => { destination[source] = target })
   return {
     destination,
     reorder<T>(values: T[]) {
-      return [...order.map(i => values[i]), ...values.slice(layout)]
+      return [...order.map(i => values[i]), ...values.slice(order.length)]
     }
   }
+}
+
+export function swapWithFirst(slots: string[], slot: number) {
+  return slotOrder(slots, Array.from({length:slot}, (_, i) => i === 0 ? slot - 1 : i === slot - 1 ? 0 : i))
+}
+
+function restoreSlotOrder(value?: Partial<SavedWall> | null, preset = false) {
+  const wall = restoreSlots(value, preset)
+  const locks = new Set(Array.isArray(value?.locks) ? value.locks.filter(slot => Number.isInteger(slot) && wall.slots[slot - 1]) : [])
+  const slot = restoreLargerSlot(wall.layout, value?.largerSlot)
+  if (!slot || slot === 1) return {...wall, locks, largerSlot:slot, movedLargerSlot:undefined}
+  const {destination, reorder} = slotOrder(wall.slots, [slot - 1, ...Array.from({length:slot - 1}, (_, i) => i)])
+  return {...wall, slots:reorder(wall.slots), audio:reorder(wall.audio), manual:reorder(wall.manual),
+    locks:new Set([...locks].map(slot => destination[slot - 1] + 1)), largerSlot:1, movedLargerSlot:slot}
 }
 
 export function playerKeys(slots: string[]) {
@@ -121,13 +140,23 @@ export function rememberChannels(memory: Map<string, TileAudio>, slots: string[]
   }
 }
 
-export function restore(value?: Partial<SavedWall> | null) {
+export function restore(value?: Partial<SavedWall> | null, preset = false) {
   const groups: Group[] = []
+  let legacyLargerSlot = false
   if (Array.isArray(value?.groups)) {
     for (const group of value.groups.slice(0,64)) {
       if (typeof group?.name !== 'string' || !group.name.trim() || !layouts.includes(group.layout)) continue
-      const {layout, slots, audio, manual, masterMuted} = restoreSlots(group)
-      groups.push({largerSlot:restoreLargerSlot(layout, group.largerSlot), name:group.name.trim().slice(0,60),layout,masterMuted,urls:slots.slice(0,layout).map(channelUrl),
+      const {layout, slots, audio, manual, masterMuted, largerSlot, movedLargerSlot} = restoreSlotOrder(group, true)
+      legacyLargerSlot ||= movedLargerSlot !== undefined
+      const validSlot = (slot: number) => Number.isInteger(slot) && slot > 0 && slot <= layout
+      const movedSlot = (slot: number) => {
+        if (movedLargerSlot === undefined) return slot
+        if (slot === movedLargerSlot) return 1
+        return slot < movedLargerSlot ? slot + 1 : slot
+      }
+      const slot = group.audioSlot
+      const audioSlot = slot !== undefined && validSlot(slot) ? movedSlot(slot) : undefined
+      groups.push({largerSlot, audioSlot, name:group.name.trim().slice(0,60),layout,masterMuted,urls:slots.slice(0,layout).map(channelUrl),
         audio:audio.slice(0,layout),manual:manual.slice(0,layout)})
     }
   }
@@ -136,11 +165,10 @@ export function restore(value?: Partial<SavedWall> | null) {
   const channelAudio = new Map<string, TileAudio>()
   for (const [login,state] of Object.entries(value?.channelAudio ?? {})) {
     if (channelAudio.size >= channelLimit) break
-    if (login && parseChannel(channelUrl(login)) === login) channelAudio.set(login, restoreAudio(state))
+    if (login && parseChannel(channelUrl(login)) === login) channelAudio.set(login, restoreAudio(state, true))
   }
-  const wall = restoreSlots(value)
-  const locks = new Set(Array.isArray(value?.locks) ? value.locks.filter(slot => Number.isInteger(slot) && wall.slots[slot - 1]) : [])
-  return {...wall, locks, groups, channelAudio, largerSlot:restoreLargerSlot(wall.layout, value?.largerSlot),
+  const wall = restoreSlotOrder(value, preset)
+  return {...wall, groups, channelAudio, legacyLargerSlot:legacyLargerSlot || wall.movedLargerSlot !== undefined,
     masterVolume:Number.isInteger(volume) && volume >= 1 && volume <= 100 ? volume : 100,
     toolbarCollapsed:value?.toolbarCollapsed === true,
     sidebarCollapsed:value?.sidebarCollapsed === true,

@@ -29,6 +29,7 @@ use tauri::Manager;
 use tempfile::NamedTempFile;
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, System, ZipWriter};
 
+const PATROL_AUDIO: &str = "patrol_audio";
 const ENTRY: &str = "settings.json";
 const VERSION: u32 = 3;
 const PLUGIN_VALUES: u32 = 3;
@@ -148,6 +149,7 @@ struct Playback {
     theme: Theme,
     volume_follow: Option<VolumeFollow>,
     audio_follows_selection: Option<bool>,
+    enlarge_selected_slot: Option<bool>,
     native: bool,
     raid: RaidMode,
     live_alert: bool,
@@ -165,6 +167,9 @@ impl Serialize for Playback {
         ];
         if let Some(enabled) = self.audio_follows_selection {
             core.push(("audio_follows_selection", raw(&enabled)?));
+        }
+        if let Some(enabled) = self.enlarge_selected_slot {
+            core.push(("enlarge_selected_slot", raw(&enabled)?));
         }
         if self.theme != Theme::Gold {
             core.push(("theme", raw(&self.theme)?));
@@ -215,6 +220,7 @@ impl Playback {
             theme,
             volume_follow,
             audio_follows_selection,
+            enlarge_selected_slot: entries.optional("enlarge_selected_slot")?,
             native,
             raid,
             live_alert,
@@ -229,6 +235,7 @@ impl Playback {
             appearance: p.appearance.clone(),
             volume_follow: (p.volume_follow == VolumeFollow::Channel).then_some(p.volume_follow),
             audio_follows_selection: p.audio_follows_selection.then_some(true),
+            enlarge_selected_slot: p.enlarge_selected_slot.then_some(true),
             native: p.native,
             raid: p.raid,
             live_alert: p.live_alert,
@@ -243,6 +250,7 @@ impl Playback {
             appearance: self.appearance.clone(),
             volume_follow: self.volume_follow.unwrap_or_default(),
             audio_follows_selection: self.audio_follows_selection.unwrap_or_default(),
+            enlarge_selected_slot: self.enlarge_selected_slot.unwrap_or_default(),
             native: self.native,
             raid: self.raid,
             live_alert: self.live_alert,
@@ -378,7 +386,7 @@ impl Backup {
         super::appearance::migrate(&mut player, &chat);
         crate::wall::recover_swap(dir)?;
         let wall: Wall = local(&dir.join(WALL))?.unwrap_or_default();
-        let data = Self {
+        let mut data = Self {
             version: VERSION,
             wall,
             playback: Playback::capture(&player),
@@ -390,11 +398,31 @@ impl Backup {
             wall_windows: Some(local(&dir.join(WALL_WINDOWS))?.unwrap_or_default()),
             plugins: crate::runtime::portable(base, dir),
         };
+        if let Some(audio) =
+            crate::wall::read_patrol_audio(&dir.join(crate::wall::PATROL_AUDIO_FILE))
+                .filter(|audio| !audio.is_empty())
+        {
+            data.foreign.push(Foreign {
+                index: 8,
+                key: PATROL_AUDIO.into(),
+                json: to_raw_value(&audio)?,
+            });
+        }
         data.validate()?;
         Ok((data, player))
     }
 
+    fn patrol_audio(&self) -> io::Result<crate::wall::PatrolAudio> {
+        let Some(item) = self.foreign.iter().find(|item| item.key == PATROL_AUDIO) else {
+            return Ok(Default::default());
+        };
+        let audio = serde_json::from_str(item.json.get())?;
+        require(crate::wall::valid_patrol_audio(&audio))?;
+        Ok(audio)
+    }
+
     fn validate(&self) -> io::Result<()> {
+        self.patrol_audio()?;
         let guest = chat_history::key(channel_groups::GUEST);
         let hashed = |key: &String| {
             chat_history::hashed(key) && !key.bytes().any(|c| c.is_ascii_uppercase())
@@ -484,7 +512,11 @@ impl Backup {
             ),
             (
                 crate::locale::msg("Skipped: settings of features this version does not have ({})"),
-                self.foreign.len() + self.playback.foreign.len(),
+                self.foreign
+                    .iter()
+                    .filter(|item| item.key != PATROL_AUDIO)
+                    .count()
+                    + self.playback.foreign.len(),
             ),
         ]
         .into_iter()
@@ -592,6 +624,7 @@ fn restore(
     mut incoming: Backup,
     backup_path: &Path,
 ) -> Result<(), RestoreError> {
+    let mut patrol_audio = incoming.patrol_audio()?;
     let (mut current, player) = Backup::capture(base, dir)?;
     for key in incoming.groups.keys() {
         current.groups.entry(key.clone()).or_default();
@@ -615,6 +648,13 @@ fn restore(
     }
     let mut player = incoming.playback.merge(player);
     super::appearance::migrate(&mut player, &incoming.chat);
+    if incoming.walls.is_none() {
+        patrol_audio.retain(|&wall, _| wall == 1);
+        let file = dir.join(crate::wall::PATROL_AUDIO_FILE);
+        if let Some(secondary) = crate::wall::read_patrol_audio(&file) {
+            patrol_audio.extend(secondary.into_iter().filter(|(wall, _)| *wall != 1));
+        }
+    }
     let mut changes = vec![
         Change::prepare(dir.join(WALL), &incoming.wall.compatible())?,
         Change::prepare(dir.join(CHAT), &incoming.chat)?,
@@ -624,6 +664,10 @@ fn restore(
     ];
     if let Some(walls) = &incoming.walls {
         changes.push(Change::prepare(dir.join(WALLS), &walls.compatible())?);
+    }
+    let patrol_audio_path = dir.join(crate::wall::PATROL_AUDIO_FILE);
+    if !patrol_audio.is_empty() || patrol_audio_path.try_exists()? {
+        changes.push(Change::prepare(patrol_audio_path, &patrol_audio)?);
     }
     changes.push(Change::prepare(dir.join(PLAYER), &player)?);
     if !incoming.plugins.is_empty() {

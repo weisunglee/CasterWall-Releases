@@ -1,5 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { channelUrl, compactOrder, parseChannel, playerKeys, rememberChannels, restore, restoreLargerSlot, type TileAudio, type Group, type SavedWall } from './wall'
+import { channelUrl, compactOrder, swapWithFirst, parseChannel, playerKeys, rememberChannels, restore, restoreLargerSlot, type TileAudio, type Group, type SavedWall } from './wall'
 import { masterMuted, masterVolume, playerPreferences, switchingWall } from './player'
 import { zoomed } from './playback'
 
@@ -11,7 +11,6 @@ export function usePatrol(initial: Wall) {
   const largerSlot = ref(initial.largerSlot)
   const tileAudio = ref(initial.audio)
   const channelAudio = ref(initial.channelAudio)
-  const byChannel = computed(() => playerPreferences.value.native && playerPreferences.value.volume_follow === 'channel')
   const slots = ref(initial.slots)
   const locks = ref(initial.locks)
   const savedSlots = ref([...initial.slots])
@@ -27,6 +26,7 @@ export function usePatrol(initial: Wall) {
   const index = ref(-1)
   const current = computed(() => groups.value[index.value])
   const running = computed(() => index.value >= 0)
+  const byChannel = computed(() => playerPreferences.value.native && playerPreferences.value.volume_follow === 'channel')
   const paused = ref(false)
   const remaining = ref(0)
   const groupMuted = ref(false)
@@ -50,7 +50,7 @@ export function usePatrol(initial: Wall) {
     patrolAudio.value = tileAudio.value.map((preset,i) => {
       const remembered = channelAudio.value.get(slots.value[i])
       if (!remembered) return {...preset}
-      return {...remembered, muted: remembered.muted || preset.muted}
+      return {...remembered, muted: preset.muted || remembered.muted}
     })
   }, {immediate:true})
 
@@ -66,6 +66,28 @@ export function usePatrol(initial: Wall) {
     else if (slots.value[index]) {
       rememberChannels(channelAudio.value, slots.value, tileAudio.value)
       channelAudio.value.set(slots.value[index], next)
+    }
+  }
+
+  function setPatrolVolume(slot:number, volume:number) {
+    const preset = current.value
+    const login = slots.value[slot - 1]
+    if (!preset || !login || !Number.isFinite(volume) || volume < 0 || volume > 1) return
+    const stored = tileAudio.value[slot - 1]
+    const level = {volume, previous:volume || audio.value[slot - 1].previous}
+    Object.assign(stored, level)
+    if (volume > 0 && !playerPreferences.value.audio_follows_selection) stored.muted = false
+    const presetAudio = preset.audio[slot - 1]
+    if (presetAudio) {
+      Object.assign(presetAudio, level)
+      if (volume > 0 && !playerPreferences.value.audio_follows_selection) presetAudio.muted = false
+    }
+    if (byChannel.value) {
+      const remembered = channelAudio.value.get(login)
+      channelAudio.value.set(login, {...level, muted:remembered?.muted ?? false})
+      slots.value.forEach((other,i) => {
+        if (other === login) Object.assign(patrolAudio.value[i], level)
+      })
     }
   }
 
@@ -85,7 +107,7 @@ export function usePatrol(initial: Wall) {
   }
 
   function saved(): SavedWall {
-    if (original) return {...original.wall, largerSlot: largerSlot.value}
+    if (original) return {...original.wall, groups:groups.value, channelAudio:Object.fromEntries(channelAudio.value)}
     const wall = {largerSlot:largerSlot.value, layout:layout.value, locks:locks.value.size ? [...locks.value] : undefined, urls:savedSlots.value.map(channelUrl), audio:tileAudio.value,
       channelAudio:Object.fromEntries(channelAudio.value),
       manual:manual.value.map((level,i) => beforeRaid.get(i) ?? level)}
@@ -99,32 +121,30 @@ export function usePatrol(initial: Wall) {
     if (original) original.wall.masterMuted = masterMuted.value
   }
 
+  function reorderSlots({destination, reorder}: ReturnType<typeof swapWithFirst>) {
+    positions.value = positions.value.map(slot => destination[slot - 1] + 1)
+    if (locks.value.size) locks.value = new Set([...locks.value].map(slot => destination[slot - 1] + 1))
+    const raids = [...beforeRaid]
+    beforeRaid.clear()
+    for (const [i, level] of raids) beforeRaid.set(destination[i], level)
+    changedAt.splice(0, changedAt.length, ...reorder(changedAt))
+    tileAudio.value = reorder(tileAudio.value)
+    manual.value = reorder(manual.value)
+    slots.value = reorder(slots.value)
+    savedSlots.value = reorder(savedSlots.value)
+  }
+
   function resize(size: number) {
     const plan = !running.value && size < layout.value && compactOrder(slots.value, layout.value, locks.value)
-    const promoted = largerSlot.value
-    if (!running.value && promoted !== undefined) {
-      const destination = slots.value[promoted - 1] ? plan && plan.destination[promoted - 1] + 1 : undefined
-      largerSlot.value = restoreLargerSlot(size, destination || promoted)
-    }
-    if (plan) {
-      const {destination, reorder} = plan
-      positions.value = positions.value.map(slot => destination[slot - 1] + 1)
-      const raids = [...beforeRaid]
-      beforeRaid.clear()
-      for (const [i, level] of raids) beforeRaid.set(destination[i], level)
-      changedAt.splice(0, changedAt.length, ...reorder(changedAt))
-      tileAudio.value = reorder(tileAudio.value)
-      manual.value = reorder(manual.value)
-      slots.value = reorder(slots.value)
-      savedSlots.value = reorder(savedSlots.value)
-    }
+    if (!running.value) largerSlot.value = restoreLargerSlot(size, largerSlot.value)
+    if (plan) reorderSlots(plan)
     layout.value = size
     return !!plan
   }
 
-  function snapshot(name:string): Group {
+  function snapshot(name:string, audioSlot?:number): Group {
     const count = layout.value
-    return {name,largerSlot:largerSlot.value,layout:count, masterMuted:masterMuted.value, urls:slots.value.slice(0,count).map(channelUrl),
+    return {name,audioSlot,largerSlot:largerSlot.value,layout:count, masterMuted:masterMuted.value, urls:slots.value.slice(0,count).map(channelUrl),
       audio:audio.value.slice(0,count).map(slot => ({...slot})), manual:manual.value.slice(0,count)}
   }
 
@@ -230,7 +250,7 @@ export function usePatrol(initial: Wall) {
   function show(next:number) {
     silence()
     index.value = (next + groups.value.length) % groups.value.length
-    const wall = restore(current.value)
+    const wall = restore(current.value, true)
     groupMuted.value = wall.masterMuted
     apply(wall)
     remaining.value = seconds.value
@@ -296,6 +316,6 @@ export function usePatrol(initial: Wall) {
     clearInterval(timer)
     switchingWall.value = false
   })
-  return {leasedPlacement,displayLayout,layout,largerSlot,locks,toggleLock,clearMovedSlot,setTileVolume,followRaid,tileAudio,channelAudio,slots,savedSlots,beforeRaid,manual,positions,groups,seconds,changedAt,index,current,running,
-    paused,remaining,groupMuted,tiles,saved,setVolume,resize,snapshot,hydrate,load,start,pause,show,stop}
+  return {leasedPlacement,displayLayout,layout,largerSlot,locks,toggleLock,clearMovedSlot,setTileVolume,setPatrolVolume,followRaid,tileAudio,channelAudio,slots,savedSlots,beforeRaid,manual,positions,groups,seconds,changedAt,index,current,running,
+    paused,remaining,groupMuted,tiles,saved,setVolume,resize,reorderSlots,snapshot,hydrate,load,start,pause,show,stop}
 }

@@ -356,6 +356,7 @@ fn reply(status: StatusCode, mime: &'static str, body: Body) -> Response<Body> {
 fn failure(fault: Fault) -> StatusCode {
     match fault {
         Fault::Offline => StatusCode::NOT_FOUND,
+        Fault::SubscriberOnly => StatusCode::FORBIDDEN,
         _ => StatusCode::BAD_GATEWAY,
     }
 }
@@ -466,7 +467,14 @@ impl Hub {
             Some(filter) => filter.open(access).await,
             None => access.open(official()).await,
         }
-        .map_err(failure)?;
+        .map_err(failure);
+        if opened.as_ref().err() == Some(&StatusCode::FORBIDDEN) {
+            session.trace.action = "failed";
+            session.trace.status = StatusCode::FORBIDDEN.as_u16();
+        } else if session.trace.status == StatusCode::FORBIDDEN.as_u16() {
+            session.trace = Trace::default();
+        }
+        let opened = opened?;
         let mut master = String::from("#EXTM3U\n");
         for variant in &opened.variants {
             master.push_str(&format!(

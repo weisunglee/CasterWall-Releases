@@ -430,6 +430,8 @@ struct PlayerPreferences {
     volume_follow: VolumeFollow,
     #[serde(default)]
     audio_follows_selection: bool,
+    #[serde(default)]
+    enlarge_selected_slot: bool,
     native: bool,
     #[serde(default)]
     debug: bool,
@@ -462,6 +464,7 @@ impl PlayerPreferences {
 
     fn diagnostic_settings(&self) -> Value {
         json!({"volume_follow":self.volume_follow,"audio_follows_selection":self.audio_follows_selection,
+            "enlarge_selected_slot":self.enlarge_selected_slot,
             "player_mode":if self.native {"built_in"} else {"official"},"developer_mode":self.debug,
             "raid_mode":self.raid,"live_alert":self.live_alert,"live_sound":self.live_sound})
     }
@@ -478,6 +481,7 @@ impl Default for PlayerPreferences {
             debug: false,
             volume_follow: VolumeFollow::Channel,
             audio_follows_selection: true,
+            enlarge_selected_slot: false,
             raid: RaidMode::Auto,
             live_alert: true,
             live_sound: true,
@@ -555,6 +559,7 @@ enum PlaybackReason {
     PlayBlocked,
     Unsupported,
     StartupTimeout,
+    SubscriberOnly,
     Stalled,
     Ended,
     VideoElement,
@@ -699,7 +704,7 @@ impl Save {
     fn valid(&self, key: &str) -> bool {
         self.key == key
             && self.wall.as_ref().is_none_or(Wall::valid)
-            && (self.channel_audio.is_empty() || (!self.patrol && self.wall.is_some()))
+            && (self.channel_audio.is_empty() || self.wall.is_some())
             && (self.channel_audio.is_empty() == self.audio_revision.is_none())
             && crate::wall::valid_audio_updates(&self.channel_audio)
             && self.visible.valid()
@@ -720,6 +725,7 @@ enum AudioFocusRequest {
     Select(Option<u8>),
     Command(AudioFocusCommand),
     Move(AudioFocusMove),
+    Patrol(AudioFocusPatrol),
 }
 
 #[derive(Deserialize, Debug)]
@@ -735,12 +741,19 @@ struct AudioFocusMove {
     to: u8,
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct AudioFocusPatrol {
+    patrol: bool,
+}
+
 impl AudioFocus {
     fn parse(key: &str, body: &str) -> Option<AudioFocusRequest> {
         let request: Self = serde_json::from_str(body).ok()?;
         let valid = match &request.audio_focus {
             AudioFocusRequest::Select(slot) => slot.is_none_or(|slot| (1..=64).contains(&slot)),
             AudioFocusRequest::Command(request) => (1..=64).contains(&request.command),
+            AudioFocusRequest::Patrol(_) => true,
             AudioFocusRequest::Move(movement) => {
                 (1..=64).contains(&movement.from) && movement.to <= 64
             }
@@ -853,7 +866,7 @@ pub struct Bridge {
     diagnostic_wall_settings: Arc<Mutex<std::collections::BTreeMap<u8, Value>>>,
     diagnostic_slots: Arc<Mutex<std::collections::BTreeMap<u8, Vec<String>>>>,
     diagnostic_tabs: Arc<Mutex<std::collections::BTreeMap<u8, String>>>,
-    last_player_diagnostic: Arc<Mutex<HashMap<(u8, u8), Instant>>>,
+    last_player_diagnostic: Arc<Mutex<HashMap<(u8, u8, bool), Instant>>>,
     pub(crate) chat_diagnostics: Arc<crate::eventsub::diagnostics::ChatDiagnostics>,
     diagnostics: Arc<Mutex<std::collections::VecDeque<(&'static str, String)>>>,
     diagnostic_changed: tokio::sync::watch::Sender<()>,
@@ -2856,7 +2869,11 @@ impl Bridge {
         let now = Instant::now();
         {
             let mut last = self.last_player_diagnostic.lock().unwrap();
-            let slot = (wall, failure.slot);
+            let slot = (
+                wall,
+                failure.slot,
+                matches!(failure.reason, PlaybackReason::SubscriberOnly),
+            );
             if last
                 .get(&slot)
                 .is_some_and(|previous| now.duration_since(*previous).as_secs() < 10)

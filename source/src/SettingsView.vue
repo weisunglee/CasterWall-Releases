@@ -68,7 +68,7 @@ function navigate(title:string) {
 const followGroup = ref<HTMLElement>()
 const term = computed(() => query.value.toLowerCase().trim())
 const matches = (...texts:string[]) => [...texts, ...texts.map(text => t(text))].join(' ').toLowerCase().includes(term.value)
-const matchesFollow = computed(() => !!term.value && matches(followKeywords, msg('Chat'), msg('When a slot is selected'), msg('Play audio from this slot only'), msg('Switch chat to its channel'), msg('Audio follows selected slot')))
+const matchesFollow = computed(() => !!term.value && matches(followKeywords, msg('Chat'), msg('When a slot is selected'), msg('Play audio from this slot only'), msg('Enlarge selected slot'), msg('Switch chat to its channel'), msg('Audio follows selected slot')))
 const matchesVolume = computed(() => !!term.value && matches(msg('Remember volume per:'), msg('Slot'), msg('Channel')))
 const matchesTheme = computed(() => matches(msg('Color theme'), msg('Colors'), msg('System'), msg('Interface font'), msg('Custom {a}'), ...themes.map(theme => theme.label)))
 const searchChat = computed(() => !!term.value && !matchesTheme.value && matches(appearance.keywords, msg('Chat font'),msg('Message color'),msg('Single name color'),msg('Twitch name colors'),msg('Highlighted messages'),msg('Messages that mention you'),msg('Show timestamps in chat')))
@@ -239,6 +239,7 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
         <h2>{{ t('When a slot is selected') }}</h2>
         <div class="group" ref="followGroup">
           <div class="row">{{ t('Play audio from this slot only') }}<input type="checkbox" :aria-label="t('Play audio from this slot only')" :disabled="!playerAvailable" v-model="playerPreferences.audio_follows_selection" @change="savePlayerPreferences"></div>
+          <div class="row">{{ t('Enlarge selected slot') }}<input type="checkbox" :aria-label="t('Enlarge selected slot')" :disabled="!playerAvailable" v-model="playerPreferences.enlarge_selected_slot" @change="savePlayerPreferences"></div>
           <div class="row">{{ t('Switch chat to its channel') }}<input type="checkbox" :aria-label="t('Switch chat to its channel')" aria-describedby="follow-description" :disabled="!chatPreferencesReady" v-model="preferences.auto_open_chat" @change="savePreferences"></div>
           <small id="follow-description">{{ t('Selecting a chat tab also selects the corresponding slot if it is visible.') }}</small>
         </div>

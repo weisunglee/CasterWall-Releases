@@ -20,6 +20,7 @@ pub enum Fault {
     Invalid,
     Outdated,
     Offline,
+    SubscriberOnly,
     Limited,
     Denied,
 }
@@ -228,6 +229,14 @@ impl Gql {
         let token = &data["streamPlaybackAccessToken"];
         let signature = token["signature"].as_str().ok_or(Fault::Invalid)?;
         let value = token["value"].as_str().ok_or(Fault::Invalid)?;
+        if let Ok(value) = serde_json::from_str::<Value>(value) {
+            let authorization = &value["authorization"];
+            if authorization["forbidden"] == true
+                && authorization["reason"] == "UNAUTHORIZED_ENTITLEMENTS"
+            {
+                return Err(Fault::SubscriberOnly);
+            }
+        }
         let sent = unix_millis();
         let master = self
             .http
@@ -251,6 +260,17 @@ impl Gql {
                 Ok(Master { playlist, clock })
             }
             StatusCode::NOT_FOUND => Err(Fault::Offline),
+            StatusCode::FORBIDDEN => {
+                let errors = master.json::<Vec<Value>>().await.unwrap_or_default();
+                if errors
+                    .iter()
+                    .any(|error| error["error_code"] == "unauthorized_entitlements")
+                {
+                    Err(Fault::SubscriberOnly)
+                } else {
+                    Err(Fault::Network)
+                }
+            }
             _ => Err(Fault::Network),
         }
     }

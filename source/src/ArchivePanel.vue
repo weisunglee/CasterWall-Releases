@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { Channel } from './channels'
 import { chatColor } from './chatColor'
+import { chatStripes } from './chatStripes'
 
 const props = defineProps<{ phase:string; guest:boolean; folder:string; followed?: Pick<Channel,'broadcaster_id'|'name'|'login'|'avatar'>[]; scroller?: HTMLElement }>()
 
@@ -25,6 +26,8 @@ function badgeImage(id?: string|null) {
 const snapshot = ref<Snapshot>()
 const records = ref<HTMLElement>()
 const page = computed(() => snapshot.value?.page)
+const assignStripes = chatStripes<number>(true)
+const stripes = computed(() => assignStripes(page.value?.rows ?? [], row => row.seq))
 const user = ref('')
 const keyword = ref('')
 const mb = 1_000_000
@@ -295,7 +298,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="!page.rows.length">{{ t('No messages match.') }}</p>
           <div class="records" tabindex="0" ref="records">
-            <div v-for="row in page.rows" :key="row.seq">
+            <div v-for="row in page.rows" :key="row.seq" :class="{ 'chat-striped': stripes.get(row.seq) }">
               <time><template v-if="!day">{{ row.day }}<br></template>{{ time.format(row.sent) }}</time>
               <span><ChatBadge v-for="(key,index) in row.badge_record?.keys" :key="key" :badge="key" :image="badgeImage(row.badge_record?.image_ids?.[index])" :subscription="row.badge_record?.subscription" fallback/><strong :style="{color:chatColor(row.color)}">{{ row.author || row.login }}</strong> <small v-if="row.login">@{{ row.login }}</small>　{{ row.text }}</span>
             </div>
@@ -337,7 +340,6 @@ onBeforeUnmount(() => {
 .archive button { white-space:nowrap; }
 .archive .records { max-height:48vh; overflow:auto; font-size:13px; }
 .records > div { display:flex; gap:10px; padding:6px 8px; overflow-wrap:anywhere; }
-.records > div:nth-child(odd) { background:var(--row-zebra); }
 .records time { font:12px/1.7 ui-monospace,monospace; white-space:nowrap; }
 .records time,.records small { color:var(--muted); }
 .records strong { color:var(--accent); }
