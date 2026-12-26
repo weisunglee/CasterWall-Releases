@@ -68,16 +68,26 @@ watch(() => props.room, (room, old) => {
     else close()
   }
 })
+function archiveCleared(event:Event) {
+  const channels = (event as CustomEvent<[string,string][]>).detail
+  if (!channels) return close()
+  if (!channels.some(([id]) => id === broadcaster)) return
+  clearTimeout(timer)
+  nonce = ''
+  saved.value = []
+  loading.value = more.value = false
+  source.value = t('This session')
+}
 onMounted(() => {
   window.addEventListener('cw-conversation',receive)
-  window.addEventListener('cw-archive-cleared',close)
+  window.addEventListener('cw-archive-cleared',archiveCleared)
   dialog.value?.showModal()
   request()
 })
 onBeforeUnmount(() => {
   clearTimeout(timer)
   window.removeEventListener('cw-conversation',receive)
-  window.removeEventListener('cw-archive-cleared',close)
+  window.removeEventListener('cw-archive-cleared',archiveCleared)
 })
 </script>
 

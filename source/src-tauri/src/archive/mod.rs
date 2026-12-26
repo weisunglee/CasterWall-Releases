@@ -6,15 +6,16 @@ use policy::Policy;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     io,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     time::{Duration, Instant},
 };
-use store::{Result, Store};
+use store::{DeletePlan, Result, Store};
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -23,6 +24,7 @@ pub struct Query {
     action: String,
     limit: Value,
     channel: String,
+    channels: Vec<String>,
     day: String,
     before: Option<(i64, i64)>,
     user: String,
@@ -65,10 +67,25 @@ struct Change {
     channel: String,
     room: String,
     sent: i64,
+    twitch_sent: Option<i64>,
     event: Event,
 }
 
+type ChannelGenerations = Arc<Mutex<HashMap<String, Arc<AtomicU64>>>>;
+type Reply = Box<dyn Fn(Value) + Send>;
+type Deletion = (Query, Reply, Vec<(String, String)>);
+
+const DELETE_STALLED: &str = "Chat history deletion is paused. Free disk space to continue.";
+const DELETE_ERROR: &str =
+    "Could not delete the selected chat history. Check available disk space and try again.";
+
 struct State {
+    channels: ChannelGenerations,
+    deletion: Option<Deletion>,
+    pending_delete: bool,
+    delete_plan: Option<DeletePlan>,
+    delete_stalled: Arc<AtomicBool>,
+    deleting: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     revision: Arc<AtomicU64>,
     root: PathBuf,
@@ -124,6 +141,8 @@ impl State {
         if let Some(key) = self.policy.shared_key() {
             self.store = Store::open(&self.root, &key, false)?;
             if let Some(db) = &mut self.store {
+                self.pending_delete = db.pending_delete()?;
+                self.deleting.store(self.pending_delete, Ordering::Release);
                 db.enforce(&self.policy)?;
             }
         } else if store::identity(&self.root)?.is_some() {
@@ -197,6 +216,15 @@ impl State {
         Ok(Value::Null)
     }
     fn answer(&mut self, q: Query) -> Value {
+        if self.pending_delete
+            && q.speaker.is_none()
+            && !matches!(q.action.as_str(), "clear" | "delete")
+        {
+            return json!({
+                "request":q.request, "deleting":true,
+                "warning":if self.delete_stalled.load(Ordering::Acquire) { crate::locale::tr(DELETE_STALLED) } else { "" }
+            });
+        }
         if q.speaker.is_some() {
             let page = self.store.as_ref().and_then(|store| store.query(&q).ok());
             return json!({"page":page});
@@ -233,7 +261,106 @@ impl State {
     }
 }
 
+impl State {
+    fn delete(&mut self, q: Query, reply: Reply) {
+        if self.deletion.is_none() {
+            if let Some(db) = &mut self.store {
+                if matches!(db.pending_delete(), Ok(false)) {
+                    if let Ok(selected) = db.begin_delete(&q.channels) {
+                        self.pending_delete = true;
+                        self.deletion = Some((q, reply, selected));
+                        return;
+                    }
+                }
+            }
+        }
+        self.reject_delete(q, reply);
+    }
+
+    fn reject_delete(&self, q: Query, reply: Reply) {
+        self.deleting.store(self.pending_delete, Ordering::Release);
+        reply(
+            json!({"request":q.request,"deleteFailed":true,"warning":crate::locale::tr(DELETE_ERROR)}),
+        );
+    }
+
+    fn advance_delete(&mut self, urgent: &Arc<AtomicU64>, rebuilding: &AtomicBool) -> bool {
+        if let Some(db) = &mut self.store {
+            let step = (|| {
+                let plan = match self.delete_plan {
+                    Some(plan) => plan,
+                    None => {
+                        rebuilding.store(true, Ordering::Release);
+                        let requested = urgent.clone();
+                        let prepared = db.prepare_delete_interruptibly(move || {
+                            requested.load(Ordering::Acquire) != 0
+                        });
+                        rebuilding.store(false, Ordering::Release);
+                        prepared?;
+                        let plan = db.delete_plan()?;
+                        self.delete_plan = Some(plan);
+                        plan
+                    }
+                };
+                if plan == DeletePlan::Steps {
+                    return db.delete_step();
+                }
+                let urgent = urgent.clone();
+                rebuilding.store(true, Ordering::Release);
+                let result = if urgent.load(Ordering::Acquire) == 0 {
+                    db.delete_rebuild(plan, move || urgent.load(Ordering::Acquire) != 0)
+                        .map(|_| true)
+                } else {
+                    Ok(false)
+                };
+                rebuilding.store(false, Ordering::Release);
+                result
+            })();
+            match step {
+                Ok(false) => {
+                    self.delete_stalled.store(false, Ordering::Release);
+                    return true;
+                }
+                Err(error) => {
+                    if error.downcast_ref::<rusqlite::Error>().is_some_and(|err| {
+                        err.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted)
+                    }) {
+                        return false;
+                    }
+                    if !self.delete_stalled.swap(true, Ordering::AcqRel) {
+                        if let Some((q, reply, _)) = &self.deletion {
+                            reply(
+                                json!({"request":q.request,"deleting":true,"warning":crate::locale::tr(DELETE_STALLED)}),
+                            );
+                        }
+                    }
+                    return false;
+                }
+                Ok(true) => {}
+            }
+        }
+        self.pending_delete = false;
+        self.delete_plan = None;
+        self.delete_stalled.store(false, Ordering::Release);
+        self.deleting.store(false, Ordering::Release);
+        if let Some((q, reply, selected)) = self.deletion.take() {
+            let channels = self.channels.lock().unwrap();
+            for (id, _) in &selected {
+                if let Some(generation) = channels.get(id) {
+                    generation.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            drop(channels);
+            let mut answer = self.answer(q);
+            answer["deleted"] = json!(selected);
+            reply(answer);
+        }
+        false
+    }
+}
+
 enum Work {
+    Delete(Query, Reply),
     Event(u64, u64, Change),
     Recent(Box<dyn FnOnce(&mut State) + Send>),
     Control(Box<dyn FnOnce(&mut State) + Send>),
@@ -244,7 +371,14 @@ enum Work {
 pub struct Archive {
     generation: Arc<AtomicU64>,
     revision: Arc<AtomicU64>,
-    queue: mpsc::SyncSender<Work>,
+    queue: mpsc::Sender<Work>,
+    channels: ChannelGenerations,
+    deleting: Arc<AtomicBool>,
+    queued: Arc<AtomicU64>,
+    preserve_queue: Arc<AtomicBool>,
+    urgent: Arc<AtomicU64>,
+    rebuilding: Arc<AtomicBool>,
+    delete_stalled: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
     recording: Arc<AtomicU64>,
     overflow: Arc<AtomicU64>,
@@ -257,9 +391,16 @@ impl Archive {
     pub fn open(paths: &crate::storage::Paths) -> Self {
         let base = paths.shared.clone();
         let root = paths.root.clone();
-        let (queue, inbox) = mpsc::sync_channel(8192);
+        let (queue, inbox) = mpsc::channel();
         let archive = Self {
             queue,
+            channels: Default::default(),
+            deleting: Default::default(),
+            queued: Default::default(),
+            preserve_queue: Default::default(),
+            urgent: Default::default(),
+            rebuilding: Default::default(),
+            delete_stalled: Default::default(),
             generation: Default::default(),
             revision: Arc::new(AtomicU64::new(1)),
             epoch: Default::default(),
@@ -273,9 +414,22 @@ impl Archive {
         let recording = archive.recording.clone();
         let overflow = archive.overflow.clone();
         let missed = archive.missed.clone();
+        let channels = archive.channels.clone();
+        let deleting = archive.deleting.clone();
+        let queued = archive.queued.clone();
+        let preserve_queue = archive.preserve_queue.clone();
+        let urgent = archive.urgent.clone();
+        let rebuilding = archive.rebuilding.clone();
+        let delete_stalled = archive.delete_stalled.clone();
         std::thread::spawn(move || {
             let mut state = State {
                 generation,
+                channels,
+                deleting,
+                deletion: None,
+                pending_delete: false,
+                delete_plan: None,
+                delete_stalled,
                 revision,
                 root,
                 base,
@@ -289,10 +443,21 @@ impl Archive {
             let mut batch = Vec::with_capacity(256);
             let mut deadline = Instant::now() + Duration::from_millis(250);
             let mut maintenance = Instant::now();
+            let mut next_step = Instant::now();
+            let mut retry_writes = false;
             loop {
-                let work = inbox.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+                let now = Instant::now();
+                let wake = if state.pending_delete {
+                    deadline.min(next_step)
+                } else {
+                    deadline
+                };
+                let work = inbox.recv_timeout(wake.saturating_duration_since(now));
                 let control = match work {
                     Ok(Work::Event(session, revision, event)) => {
+                        let _ = queued.try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                            count.checked_sub(1)
+                        });
                         if state.session != session
                             || !state.active()
                             || revision != state.revision.load(Ordering::Acquire)
@@ -300,7 +465,7 @@ impl Archive {
                             continue;
                         }
                         batch.push(event);
-                        if batch.len() < 256 && Instant::now() < deadline {
+                        if batch.len() < 256 && Instant::now() < wake {
                             continue;
                         }
                         None
@@ -313,35 +478,72 @@ impl Archive {
                     state.warning =
                         crate::locale::tr("The write queue is full. Some messages were not stored.")
                 }
-                let flush = !batch.is_empty()
-                    || matches!(control, Some(Work::Control(_) | Work::Stop(_)))
+                let flush = (!retry_writes && batch.len() >= 256)
+                    || (!batch.is_empty()
+                        && (Instant::now() >= deadline
+                            || matches!(control, Some(Work::Recent(_)))))
+                    || matches!(
+                        control,
+                        Some(Work::Control(_) | Work::Delete(..) | Work::Stop(_))
+                    )
                     || maintenance.elapsed() >= Duration::from_secs(15);
                 if state.session != epoch.load(Ordering::Acquire) {
                     state.authorized = false;
                 }
                 if overflow.swap(0, Ordering::AcqRel) == state.revision.load(Ordering::Acquire)
                     && state.active()
+                    && !state.deleting.load(Ordering::Acquire)
+                    && !preserve_queue.load(Ordering::Acquire)
                 {
                     let _ = state.clear();
-                    state.failed()
-                } else if flush && state.flush(&batch).is_err() {
-                    state.failed()
+                    state.failed();
+                    batch.clear();
+                } else if flush {
+                    let count = batch.len().min(256);
+                    if state.flush(&batch[..count]).is_ok() {
+                        batch.drain(..count);
+                        retry_writes &= !batch.is_empty();
+                    } else if state.deleting.load(Ordering::Acquire) || retry_writes {
+                        retry_writes = true;
+                    } else {
+                        batch.clear();
+                        state.failed();
+                    }
                 }
                 if flush {
-                    maintenance = Instant::now()
+                    let now = Instant::now();
+                    maintenance = now;
+                    deadline = now + Duration::from_millis(250);
+                } else if Instant::now() >= deadline {
+                    deadline = Instant::now() + Duration::from_millis(250);
                 }
-                batch.clear();
                 match control {
                     Some(Work::Stop(done)) => {
                         drop(state);
                         let _ = done.send(());
                         return;
                     }
+                    Some(Work::Delete(q, reply)) if retry_writes => state.reject_delete(q, reply),
+                    Some(Work::Delete(q, reply)) => state.delete(q, reply),
                     Some(Work::Control(run) | Work::Recent(run)) => run(&mut state),
                     _ => {}
                 }
+                if state.pending_delete || retry_writes {
+                    preserve_queue.store(true, Ordering::Release);
+                } else if queued.load(Ordering::Acquire) < 4096 {
+                    preserve_queue.store(false, Ordering::Release);
+                }
+                if state.pending_delete && Instant::now() >= next_step {
+                    next_step = Instant::now()
+                        + if urgent.load(Ordering::Acquire) == 0
+                            && state.advance_delete(&urgent, &rebuilding)
+                        {
+                            Duration::from_millis(1)
+                        } else {
+                            Duration::from_millis(250)
+                        };
+                }
                 recording.store(state.recording_session(), Ordering::Release);
-                deadline = Instant::now() + Duration::from_millis(250);
             }
         });
         archive
@@ -352,14 +554,17 @@ impl Archive {
     ) -> io::Result<T> {
         let (send, recv) = mpsc::channel();
         let recording = self.recording.clone();
-        self.queue
-            .send(Work::Control(Box::new(move |state| {
-                let result = f(state);
-                recording.store(state.recording_session(), Ordering::Release);
-                let _ = send.send(result);
-            })))
-            .map_err(|_| io::ErrorKind::BrokenPipe)?;
-        recv.recv().map_err(|_| io::ErrorKind::BrokenPipe.into())
+        self.urgent.fetch_add(1, Ordering::AcqRel);
+        let sent = self.queue.send(Work::Control(Box::new(move |state| {
+            let result = f(state);
+            recording.store(state.recording_session(), Ordering::Release);
+            let _ = send.send(result);
+        })));
+        let result = sent
+            .map_err(|_| io::ErrorKind::BrokenPipe.into())
+            .and_then(|_| recv.recv().map_err(|_| io::ErrorKind::BrokenPipe.into()));
+        self.urgent.fetch_sub(1, Ordering::AcqRel);
+        result
     }
     pub fn clear_local(&self) -> io::Result<()> {
         self.run(|state| {
@@ -370,13 +575,23 @@ impl Archive {
     }
     pub fn shutdown(&self) {
         let (send, recv) = mpsc::channel();
+        self.urgent.fetch_add(1, Ordering::AcqRel);
         if self.queue.send(Work::Stop(send)).is_ok() {
-            let _ = recv.recv();
+            if self.rebuilding.load(Ordering::Acquire) {
+                let _ = recv.recv_timeout(Duration::from_secs(1));
+            } else {
+                let _ = recv.recv();
+            }
         }
     }
-    pub fn flush(&self) {
-        let _ = self.run(|_| ());
+    pub fn flush_on_close(&self) {
+        if self.deleting.load(Ordering::Acquire) {
+            let _ = self.queue.send(Work::Control(Box::new(|_| {})));
+        } else {
+            let _ = self.run(|_| ());
+        }
     }
+
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
     }
@@ -419,19 +634,48 @@ impl Archive {
         self.wake();
     }
     pub fn wake(&self) {
-        let _ = self.queue.try_send(Work::Control(Box::new(|_| {})));
+        let _ = self.queue.send(Work::Control(Box::new(|_| {})));
     }
 
-    pub fn request(&self, q: Query, reply: impl FnOnce(Value) + Send + 'static) -> bool {
+    pub fn request(&self, q: Query, reply: impl Fn(Value) + Send + 'static) -> bool {
         if !matches!(
             q.action.as_str(),
-            "" | "query" | "refresh" | "enable" | "disable" | "clear" | "limit"
+            "" | "query" | "refresh" | "enable" | "disable" | "clear" | "limit" | "delete"
         ) || q.keyword.contains('\0')
             || q.user.contains('\0')
             || q.keyword.len() > 800
             || q.user.len() > 320
         {
             return false;
+        }
+        if q.action == "delete" {
+            let mut q = q;
+            if q.channels.is_empty()
+                || q.channels.len() > 128
+                || q.channels.iter().any(|id| {
+                    id.is_empty() || id.len() > 20 || !id.bytes().all(|byte| byte.is_ascii_digit())
+                })
+            {
+                return false;
+            }
+            q.channels.sort_unstable();
+            q.channels.dedup();
+            if self.deleting.swap(true, Ordering::AcqRel) {
+                return false;
+            }
+            return self.queue.send(Work::Delete(q, Box::new(reply))).is_ok();
+        }
+        if self.deleting.load(Ordering::Acquire)
+            && q.speaker.is_none()
+            && matches!(q.action.as_str(), "" | "query" | "refresh")
+        {
+            let warning = if self.delete_stalled.load(Ordering::Acquire) {
+                crate::locale::tr(DELETE_STALLED)
+            } else {
+                ""
+            };
+            reply(json!({"request":q.request,"deleting":true,"warning":warning}));
+            return true;
         }
         let epoch = self.epoch.clone();
         let session = self.epoch();
@@ -440,7 +684,7 @@ impl Archive {
         }
         let recording = self.recording.clone();
         self.queue
-            .try_send(Work::Control(Box::new(move |s| {
+            .send(Work::Control(Box::new(move |s| {
                 if epoch.load(Ordering::Acquire) == session {
                     let result = s.answer(q);
                     recording.store(s.recording_session(), Ordering::Release);
@@ -460,6 +704,14 @@ impl Archive {
         {
             return Backfill::default();
         }
+        let channel_generation = self
+            .channels
+            .lock()
+            .unwrap()
+            .entry(channel.clone())
+            .or_default()
+            .clone();
+        let channel_expected = channel_generation.load(Ordering::Acquire);
         let (send, recv) = mpsc::channel();
         let read = Work::Recent(Box::new(move |state| {
             if state.authorized && state.generation.load(Ordering::Acquire) == expected {
@@ -468,10 +720,10 @@ impl Archive {
                 }
             }
         }));
-        if self.queue.try_send(read).is_err() {
+        if self.queue.send(read).is_err() {
             return Backfill::default();
         }
-        Backfill::new(generation, expected, recv)
+        Backfill::new(generation, expected, recv).for_channel(channel_generation, channel_expected)
     }
     pub fn receive(
         &self,
@@ -500,9 +752,10 @@ impl Archive {
         {
             return;
         }
-        let sent = time
+        let twitch_sent = time
             .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-            .map_or_else(|| Utc::now().timestamp_millis(), |v| v.timestamp_millis());
+            .map(|v| v.timestamp_millis());
+        let sent = twitch_sent.unwrap_or_else(|| Utc::now().timestamp_millis());
         let event = match event {
             RoomEvent::Message(line)
                 if line.notice.is_none()
@@ -541,26 +794,29 @@ impl Archive {
             },
         };
         let moderation = matches!(event, Event::Remove { .. });
-        if self
-            .queue
-            .try_send(Work::Event(
-                session,
-                revision,
-                Change {
-                    channel: channel.into(),
-                    room: room.into(),
-                    sent,
-                    event,
-                },
-            ))
-            .is_err()
+        if self.queued.fetch_add(1, Ordering::AcqRel) >= 8192
+            && !self.deleting.load(Ordering::Acquire)
+            && !self.preserve_queue.load(Ordering::Acquire)
         {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
             if moderation {
                 self.overflow.fetch_max(revision, Ordering::Release);
             } else {
-                self.missed.store(true, Ordering::Release)
+                self.missed.store(true, Ordering::Release);
             }
+            return;
         }
+        let _ = self.queue.send(Work::Event(
+            session,
+            revision,
+            Change {
+                channel: channel.into(),
+                room: room.into(),
+                sent,
+                twitch_sent: Some(twitch_sent.unwrap_or(0)),
+                event,
+            },
+        ));
     }
 }
 

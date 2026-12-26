@@ -8,16 +8,19 @@ type Selection = {wall:number; slot:number; muted:boolean} | null
 
 declare global {
   interface Window {
-    casterAudioFocus?: (slot: number | null | Move | Patrol | {command:number}) => void
+    casterAudioFocus?: (slot: number | null | Move | Patrol | {clip:boolean} | {command:number}) => void
     __cwAudioFocus?: Selection
     __cwPatrolAudioWall?: number
+    __cwClipAudioWall?: number
   }
 }
 
 const wall = Number(new URLSearchParams(location.search).get('wall') ?? 1)
+export const clipAudioWall = ref(window.__cwClipAudioWall)
 export const patrolAudioWall = ref(window.__cwPatrolAudioWall)
 const current = ref<Selection>(window.__cwAudioFocus ?? null)
 window.addEventListener('cw-audio-focus', event => {
+  clipAudioWall.value = window.__cwClipAudioWall
   patrolAudioWall.value = window.__cwPatrolAudioWall
   current.value = (event as CustomEvent<Selection>).detail
 })
@@ -31,6 +34,7 @@ export const audioSlot = computed(() => current.value?.wall === wall ? current.v
 export const focusedAudioMuted = computed(() => current.value?.muted ?? false)
 
 export function setAudioFocus(slot: number | null, source: AudioFocusSource = 'user') {
+  clipAudioWall.value = undefined
   if (window.casterAudioFocus) window.casterAudioFocus(source === 'command' && slot !== null ? {command:slot} : slot)
   else if (slot) {
     patrolAudioWall.value = undefined
@@ -48,4 +52,11 @@ export function moveAudioFocus(from: number, to: number) {
 export function reportPatrolAudio(active: boolean) {
   if (window.casterAudioFocus) window.casterAudioFocus({patrol:active})
   else if (active || patrolAudioWall.value === wall) patrolAudioWall.value = active ? wall : undefined
+}
+
+
+export function reportClipAudio(active: boolean) {
+  if (active) clipAudioWall.value = wall
+  else if (clipAudioWall.value === wall) clipAudioWall.value = undefined
+  window.casterAudioFocus?.({clip:active})
 }

@@ -142,8 +142,7 @@ export function usePatrol(initial: Wall) {
     return !!plan
   }
 
-  function snapshot(name:string, audioSlot?:number): Group {
-    const count = layout.value
+  function snapshot(name:string, audioSlot?:number, count = layout.value): Group {
     return {name,audioSlot,largerSlot:largerSlot.value,layout:count, masterMuted:masterMuted.value, urls:slots.value.slice(0,count).map(channelUrl),
       audio:audio.value.slice(0,count).map(slot => ({...slot})), manual:manual.value.slice(0,count)}
   }

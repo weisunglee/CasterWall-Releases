@@ -40,11 +40,14 @@ function showTime(value?: number): value is number {
   return preferences.value.timestamps && typeof value === 'number' && Number.isFinite(new Date(value).getTime())
 }
 let historyCleared = false
-function clearHistory() {
+let broadcaster = ''
+function clearHistory(event:Event) {
+  const channels = (event as CustomEvent<[string,string][]>).detail
+  if (channels && !channels.some(([id,login]) => broadcaster ? id === broadcaster : login === props.login)) return
   historyCleared = true
   history.value = []
 }
-type Update = Line | {watched_raid: WatchedRaid | null} | {viewer_pins:Omit<Pinned,'editable'>[]} | {history:Saved[]|null} | {clear:string;sent?:number} | {remove:string} | 'ready' | 'retry' | 'failed'
+type Update = Line | {watched_raid: WatchedRaid | null} | {viewer_pins:Omit<Pinned,'editable'>[]} | {history:Saved[]|null;channel_id?:string} | {clear:string;sent?:number} | {remove:string} | 'ready' | 'retry' | 'failed'
 const labels = {connecting:t('Connecting to chat…'),ready:t('Connected'),retry:t('Reconnecting…'),failed:t('Could not connect')}
 const state = ref<keyof typeof labels>('connecting')
 const lines = ref<Line[]>([])
@@ -59,6 +62,7 @@ function start() {
   raid.value = null
   pins.value = []
   historyCleared = false
+  broadcaster = ''
   history.value = []
   nonce = crypto.randomUUID()
   state.value = 'connecting'
@@ -87,6 +91,7 @@ function receive(event:Event) {
   } else if ('viewer_pins' in data) {
     pins.value = state.value === 'ready' ? data.viewer_pins.map(pin => ({...pin,editable:false})) : []
   } else if ('history' in data) {
+    broadcaster = data.channel_id ?? broadcaster
     if (historyCleared) return
     const live = new Set(lines.value.map(line=>line.id))
     history.value = (data.history ?? []).filter(line=>!live.has(line.id))

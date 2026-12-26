@@ -940,6 +940,25 @@ main { height: 100dvh; }
 
 .wall-row:has(> #notifications) > .whisper-toast { display: none; }
 
+.wall-toast, .shortcut-hint {
+  position:absolute; left:50%; transform:translateX(-50%); display:flex; gap:8px; align-items:center;
+  width:max-content; max-width:calc(100% - 16px); background:var(--toast-surface); color:var(--notification-text);
+  border:1px solid var(--toast-border); border-radius:10px; font-size:14px; line-height:1.45;
+  box-shadow:0 3px 12px var(--shadow-strong);
+}
+.shortcut-hint { top:8px; z-index:7; pointer-events:none; opacity:0; padding:7px 12px; }
+.shortcut-hint.zoomed { position:fixed; z-index:9; }
+.shortcut-hint.visible { opacity:1; }
+.shortcut-hint svg { flex:none; }
+.shortcut-hint :is(svg, b) { color:var(--accent); }
+.shortcut-hint.off :is(svg, b) { color:var(--muted); }
+.shortcut-hint span { min-width:0; overflow-wrap:anywhere; }
+@media (prefers-reduced-motion:no-preference) {
+  .shortcut-hint { transition:opacity 150ms ease-out; }
+  .shortcut-hint.visible { transition:none; }
+}
+
+
 .app-notice-stack { position:fixed; inset:auto 8px 8px auto; z-index:8; display:grid; gap:8px; width:min(380px, calc(100% - 16px)); pointer-events:none; }
 .app-notice { pointer-events:auto; display:flex;  flex-wrap:wrap; gap:8px; align-items:center; padding:7px 8px 7px 14px; background:var(--toast-surface); color:var(--notification-text); border:1px solid var(--toast-border); border-radius:10px; font-size:14px; line-height:1.45; box-shadow:0 3px 12px var(--shadow-strong); }
 body:has(.chat-pane:not([inert]) .chat-compose) .app-notice-stack { bottom:112px; }

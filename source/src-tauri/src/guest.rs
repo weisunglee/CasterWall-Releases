@@ -288,7 +288,7 @@ async fn listen(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if stream.room.poll_recent() {
-            send(json!({"history":stream.room.backfill}));
+            send(json!({"history":stream.room.backfill,"channel_id":stream.room.broadcaster}));
         }
         let line = tokio::select! {
             _ = tick.tick(), if joined && stream.feeds.is_some() => {

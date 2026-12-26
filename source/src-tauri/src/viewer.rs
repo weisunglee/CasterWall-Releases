@@ -106,7 +106,7 @@ async fn cached_asset(
 
 
 
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; worker-src blob:; font-src 'self'; img-src 'self' https://clips-media-assets.twitch.tv https://clips-media-assets2.twitch.tv https://d3aqoihi2n8ty8.cloudfront.net https://static-cdn.jtvnw.net https://cdn.betterttv.net https://cdn.7tv.app https://7tv.app/favicon.svg https://cdn.frankerfacez.com https://www.frankerfacez.com/static/images/favicon-32.png https://*.giphy.com; frame-src https://player.twitch.tv https://www.twitch.tv/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src blob:; font-src 'self'; img-src 'self' https://clips-media-assets.twitch.tv https://clips-media-assets2.twitch.tv https://d3aqoihi2n8ty8.cloudfront.net https://static-cdn.jtvnw.net https://cdn.betterttv.net https://cdn.7tv.app https://7tv.app/favicon.svg https://cdn.frankerfacez.com https://www.frankerfacez.com/static/images/favicon-32.png https://*.giphy.com; frame-src https://player.twitch.tv https://www.twitch.tv/embed/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 #[cfg(all(dev, not(test)))]
 const VITE: &str = "localhost:1420";
@@ -259,7 +259,7 @@ async fn serve_asset(
             .path_and_query()
             .map_or(request.uri().path(), |target| target.as_str());
         let rest = target.strip_prefix("/play/").unwrap_or_default();
-        return Ok(hub.respond(request.method(), rest).await);
+        return Ok(hub.respond(request.method(), rest, request.headers()).await);
     }
     #[cfg(all(dev, not(test)))]
     if let Some(upstream) = vite(&request) {

@@ -160,6 +160,12 @@ fn chat_may(page: &str, request: &crate::live_chat::Request) -> bool {
                 || crate::twitch::clips::clip_link(url))
 }
 
+fn clip_preview_allowed(guest: bool, sender: messages::Window) -> bool {
+    !guest && sender != messages::Window::GuestChat
+}
+
+
+
 #[derive(Debug, PartialEq, Eq)]
 enum WhisperRoute {
     Continue,
@@ -700,6 +706,7 @@ struct Save {
     #[serde(default)]
     channel_audio: crate::wall::AudioUpdates,
     audio_revision: Option<u32>,
+    shortcut_request: Option<u64>,
     #[serde(default)]
     wall_revision: u32,
     #[serde(default)]
@@ -736,6 +743,7 @@ enum AudioFocusRequest {
     Command(AudioFocusCommand),
     Move(AudioFocusMove),
     Patrol(AudioFocusPatrol),
+    Clip(AudioFocusClip),
 }
 
 #[derive(Deserialize, Debug)]
@@ -757,13 +765,19 @@ struct AudioFocusPatrol {
     patrol: bool,
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct AudioFocusClip {
+    clip: bool,
+}
+
 impl AudioFocus {
     fn parse(key: &str, body: &str) -> Option<AudioFocusRequest> {
         let request: Self = serde_json::from_str(body).ok()?;
         let valid = match &request.audio_focus {
             AudioFocusRequest::Select(slot) => slot.is_none_or(|slot| (1..=64).contains(&slot)),
             AudioFocusRequest::Command(request) => (1..=64).contains(&request.command),
-            AudioFocusRequest::Patrol(_) => true,
+            AudioFocusRequest::Patrol(_) | AudioFocusRequest::Clip(_) => true,
             AudioFocusRequest::Move(movement) => {
                 (1..=64).contains(&movement.from) && movement.to <= 64
             }
@@ -821,6 +835,7 @@ struct View {
 struct PreferencesEnvelope {
     key: String,
     chat_preferences: Option<ChatPreferences>,
+    shortcut_request: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -843,6 +858,7 @@ struct Player {
 struct PlayerPatch {
     key: String,
     player_preferences: SelectionPatch,
+    shortcut_request: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -857,11 +873,10 @@ enum SelectionPatch {
 }
 
 impl PlayerPatch {
-    fn parse(body: &str, key: &str) -> Option<SelectionPatch> {
+    fn parse(body: &str, key: &str) -> Option<Self> {
         serde_json::from_str::<Self>(body)
             .ok()
             .filter(|request| request.key == key)
-            .map(|request| request.player_preferences)
     }
 }
 
@@ -1282,13 +1297,13 @@ impl Bridge {
         }
     }
 
-    fn patch_player(&self, patch: SelectionPatch, origin: &'static str) {
+    fn patch_player(&self, patch: PlayerPatch, wall: u8, origin: &'static str) {
         let Some(dir) = self.writable_dir() else {
             return;
         };
         let mut next = read_player(&dir);
         let before = next.diagnostic_settings();
-        match patch {
+        match patch.player_preferences {
             SelectionPatch::Shortcuts(value) => {
                 let Some(shortcuts) = shortcuts::Shortcuts::parse(value) else {
                     return;
@@ -1316,6 +1331,9 @@ impl Bridge {
             );
         }
         self.publish_player(&next);
+        if written.is_ok() {
+            self.shortcut_saved(wall, patch.shortcut_request);
+        }
     }
 
     fn publish_player(&self, next: &PlayerPreferences) {
@@ -1602,6 +1620,7 @@ impl Bridge {
                     return true;
                 };
                 let file = dir.join(crate::settings::CHAT);
+                let mut saved = false;
                 if let Some(prefs) = request.chat_preferences.filter(ChatPreferences::valid) {
                     let before = crate::settings::read::<ChatPreferences>(&file)
                         .map(ChatPreferences::reconcile_fonts)
@@ -1613,6 +1632,7 @@ impl Bridge {
                         );
                     } else {
                         prefs.log_changes(&before, &self.chat_diagnostics.log, origin);
+                        saved = true;
                     }
                 }
                 let prefs = crate::settings::read::<ChatPreferences>(&file)
@@ -1622,6 +1642,14 @@ impl Bridge {
                 let prefs = serde_json::to_string(&prefs).unwrap();
                 self.preferences_script(format!("window.dispatchEvent(new CustomEvent('cw-chat-preferences',{{detail:{prefs}}}));"));
                 self.broadcast_chat(format!("window.dispatchEvent(new CustomEvent('cw-chat-preferences',{{detail:{prefs}}}));"));
+                if saved
+                    && matches!(
+                        chat_sender(channel, page, wall),
+                        messages::Window::Main | messages::Window::Wall
+                    )
+                {
+                    self.shortcut_saved(wall, request.shortcut_request);
+                }
                 return true;
             }
         }
@@ -1834,9 +1862,30 @@ impl Bridge {
                 });
                 return true;
             }
+            if let Link {
+                login,
+                url,
+                play_clip: true,
+                preview,
+            } = &request.live_chat
+            {
+                if let Some(slug) = crate::twitch::clips::clip_slug(url) {
+                    let wall = if channel.is_some() {
+                        self.chat_wall(login)
+                    } else {
+                        wall
+                    };
+                    let preview = preview.as_ref().filter(|_| {
+                        clip_preview_allowed(self.guest_mode(), chat_sender(channel, page, wall))
+                    });
+                    let detail = json!({"slug":slug,"login":login,"url":url,"preview":preview});
+                    self.wall_script(wall, format!("window.dispatchEvent(new CustomEvent('cw-wall-clip',{{detail:{detail}}}));"));
+                    return true;
+                }
+            }
             let external = match &request.live_chat {
                 Twitch { login, page } => Some((login, page.url(login))),
-                Link { login, url } => Some((login, url.clone())),
+                Link { login, url, .. } => Some((login, url.clone())),
                 _ => None,
             };
             if let Some((login, url)) = external {
@@ -2026,6 +2075,7 @@ impl Bridge {
                     });
                     let js = format!("window.dispatchEvent(new CustomEvent('cw-conversation',{{detail:{detail}}}))");
                     if detached {
+                        let login = login.clone();
                         let _ = ui.app.run_on_main_thread(move || {
                             crate::chat::evaluate(&login, &js);
                         });
@@ -2311,6 +2361,11 @@ impl Bridge {
             };
             let ui = self.clone();
             if !self.archive.request(query, move |answer| {
+                if let Some(channels) = answer.get("deleted") {
+                    ui.broadcast_chat(format!(
+                        "window.dispatchEvent(new CustomEvent('cw-archive-cleared',{{detail:{channels}}}))"
+                    ));
+                }
                 if clearing {
                     ui.broadcast_chat(
                         "window.dispatchEvent(new Event('cw-archive-cleared'))".into(),
@@ -2642,7 +2697,7 @@ impl Bridge {
 
         if name == Name::PlayerPreferences {
             if let Some(patch) = PlayerPatch::parse(body, &self.key) {
-                self.patch_player(patch, origin);
+                self.patch_player(patch, MAIN, origin);
                 return;
             }
             if let Ok(mut player) = serde_json::from_str::<Player>(body) {

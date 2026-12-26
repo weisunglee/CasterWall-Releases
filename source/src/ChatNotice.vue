@@ -15,7 +15,7 @@ export interface Notice {
   kind:string; anonymous?:boolean; color?:string; tier?:number; prime?:boolean; months?:number
   recipient?:string; total?:number; cumulative?:number; batch?:string; streak?:number; points?:number; system?:string
 }
-const props = defineProps<{ login:string; line:Pick<Line,'deleted'|'author'|'author_login'|'badges'|'text'|'source'|'subscription'>; notice:Notice; badges?:Record<string,string>; nickname:string; parts:Media[] }>()
+const props = defineProps<{ login:string; clipActor?:string; line:Pick<Line,'deleted'|'author'|'author_login'|'badges'|'text'|'source'|'subscription'>; notice:Notice; badges?:Record<string,string>; nickname:string; parts:Media[] }>()
 const notice = computed(()=>props.notice)
 const author = computed(() => props.line.author || props.line.author_login ? chatAuthor(props.line.author, props.line.author_login) : '')
 const announcement = computed(()=>notice.value.kind === 'announcement')
@@ -91,7 +91,7 @@ const summary = computed(()=>{
     <span v-if="line.text && !notice.anonymous" :class="{'notice-body':!announcement}">
       <template v-if="announcement && author">: </template>
       <DeletedBody v-if="line.deleted" :text="line.text"/>
-      <ChatBody v-else :parts="parts" :login="login"/>
+      <ChatBody v-else :parts="parts" :login="login" :clip-actor="clipActor"/>
     </span>
     <slot name="tail"/>
   </div>

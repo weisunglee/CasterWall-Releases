@@ -28,6 +28,7 @@ pub(crate) struct SavedLine {
 pub(crate) struct Backfill {
     generation: Arc<AtomicU64>,
     expected: u64,
+    channel: Option<(Arc<AtomicU64>, u64)>,
     pending: Option<mpsc::Receiver<Vec<SavedLine>>>,
     removed: HashSet<String>,
     cleared: HashMap<String, i64>,
@@ -60,6 +61,11 @@ impl Backfill {
         }
     }
 
+    pub fn for_channel(mut self, generation: Arc<AtomicU64>, expected: u64) -> Self {
+        self.channel = Some((generation, expected));
+        self
+    }
+
     pub(super) fn cheer_texts(&self) -> impl Iterator<Item = &str> {
         self.rows
             .iter()
@@ -73,6 +79,9 @@ impl Backfill {
 
     fn current(&self) -> bool {
         self.expected == self.generation.load(Ordering::Acquire)
+            && self.channel.as_ref().is_none_or(|(generation, expected)| {
+                *expected == generation.load(Ordering::Acquire)
+            })
     }
 
     pub fn moderate(&mut self, event: &RoomEvent, cutoff: i64) {

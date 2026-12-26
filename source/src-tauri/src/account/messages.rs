@@ -121,7 +121,7 @@ pub(crate) const MESSAGES: [Message; 30] = [
     Message {
         name: Name::ChatPreferences,
         required: &["chat_preferences"],
-        optional: &[],
+        optional: &["shortcut_request"],
         from: &[
             (Window::Main, 24 * KB),
             (Window::Wall, 24 * KB),
@@ -150,7 +150,7 @@ pub(crate) const MESSAGES: [Message; 30] = [
     Message {
         name: Name::PlayerPreferences,
         required: &["player_preferences"],
-        optional: &[],
+        optional: &["shortcut_request"],
         from: &[
             (Window::Main, 4 * KB),
             (Window::Wall, 256),
@@ -252,6 +252,7 @@ pub(crate) const MESSAGES: [Message; 30] = [
             "audio_revision",
             "change_source",
             "wall_revision",
+            "shortcut_request",
         ],
         from: &[(Window::Main, LARGE), (Window::Wall, LARGE)],
         only: &[],

@@ -20,6 +20,7 @@ mod chat;
 mod chat_history;
 mod chat_media;
 mod cleanup;
+mod clip_playback;
 mod eventsub;
 mod gql;
 mod gql_chatters;

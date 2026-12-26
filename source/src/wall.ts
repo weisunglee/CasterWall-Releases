@@ -236,3 +236,10 @@ export function supportsLargerSlot(count: number) {
 export function restoreLargerSlot(count: number, slot: unknown) {
   return supportsLargerSlot(count) && typeof slot === 'number' && Number.isInteger(slot) && slot > 0 && slot <= count ? slot : undefined
 }
+
+export function vacantSlot(slots: readonly string[], layout: number, locks: ReadonlySet<number>, occupied = 0) {
+  const index = slots.findIndex((login, index) => !login && index + 1 !== occupied && !locks.has(index + 1))
+  if (index < 0) return
+  const last = slots.reduce((last, login, index) => login ? index : last, index)
+  return {index, layout:index < layout ? layout : layouts.find(size => size > Math.max(last, index))!}
+}

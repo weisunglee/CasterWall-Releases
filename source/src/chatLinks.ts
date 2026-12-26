@@ -34,12 +34,15 @@ export function splitLinks(text: string) {
 const reservedClipPaths = new Set(['embed', 'create'])
 
 export function clipSlug(href: string) {
-  const url = new URL(href)
+  let url: URL
+  try { url = new URL(href) } catch { return }
   if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username || url.password) return
   const path = url.pathname.replace(/\/$/, '')
   if (url.hostname === 'clips.twitch.tv') {
-    const slug = path.match(/^\/([a-z0-9_-]{1,128})$/i)?.[1]
-    if (slug && !reservedClipPaths.has(slug.toLowerCase())) return slug
+    const slug = path === '/embed' && url.searchParams.getAll('clip').length === 1
+      ? url.searchParams.get('clip')
+      : path.match(/^\/([a-z0-9_-]{1,128})$/i)?.[1]
+    if (slug && /^[a-z0-9_-]{1,128}$/i.test(slug) && !reservedClipPaths.has(slug.toLowerCase())) return slug
   }
   if (['www.twitch.tv', 'm.twitch.tv', 'twitch.tv'].includes(url.hostname)) {
     const slug = path.match(/^\/[a-zA-Z0-9_]{1,25}\/clip\/([a-zA-Z0-9_-]{1,128})$/)?.[1]
@@ -56,12 +59,54 @@ export function firstClip(text: string) {
   }
 }
 
-declare global {
-  interface Window { casterGuestLink?: (url: string) => void }
+export interface ClipPreview {
+  title: string
+  channel: string
+  duration?: number | null
 }
 
-export function openChatLink(event: MouseEvent, login: string | undefined, url: string) {
-  if (!event.isTrusted || !login) return
+export interface WallClip {
+  slug: string
+  login: string
+  url: string
+  preview?: ClipPreview
+}
+
+declare global {
+  interface Window { casterGuestLink?: (url: string, playClip?: boolean) => void }
+}
+
+export function browseChatLink(login: string, url: string) {
   if (window.casterGuestLink) window.casterGuestLink(url)
   else window.casterLiveChat?.({ action: 'link', login, url })
+}
+
+export function openChatLinkInBrowser(event: MouseEvent, login: string | undefined, url: string) {
+  if (event.isTrusted && login) browseChatLink(login, url)
+}
+
+const openedFromContext = new WeakSet<EventTarget>()
+
+function clearClipContext(event: Event) {
+  if (event.currentTarget) openedFromContext.delete(event.currentTarget)
+}
+
+export function openClipContextMenu(event: MouseEvent, login: string | undefined, url: string) {
+  if (!event.isTrusted || !event.ctrlKey || event.button !== 0 || !login || !clipSlug(url)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.currentTarget) {
+    openedFromContext.add(event.currentTarget)
+    event.currentTarget.addEventListener('pointerdown', clearClipContext, {once:true})
+  }
+  browseChatLink(login, url)
+}
+
+export function openChatLink(event: MouseEvent, login: string | undefined, url: string, preview?: ClipPreview) {
+  if (!event.isTrusted || !login) return
+  if (event.ctrlKey && event.detail > 0 && event.currentTarget && openedFromContext.delete(event.currentTarget)) return
+  const playClip = !event.ctrlKey && !event.metaKey && !!clipSlug(url)
+  if (!playClip) return browseChatLink(login, url)
+  if (window.casterGuestLink) window.casterGuestLink(url, true)
+  else window.casterLiveChat?.({ action: 'link', login, url, play_clip: true, preview })
 }

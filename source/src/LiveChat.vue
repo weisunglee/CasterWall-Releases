@@ -55,10 +55,10 @@ type ChatRequest =
   | { action: 'whisperavatars'; actor: string; ids: string[] }
   | { action: 'inbox'; actor: string; read?: string; delete?: string; retry?: boolean; reset?: boolean }
   | { action: 'conversation'; login:string; user:string; nonce:string; before?:[number,number] }
-  | { action: 'preferences'; value: Preferences | null }
+  | { action: 'preferences'; value: Preferences | null; shortcutRequest?:number }
   | { action: 'open' | 'retryhandshake' | 'close' | 'mounted' | 'return' | 'discard'; login: string }
   | { action: 'clips'; login: string; ids: string[] }
-  | { action: 'link'; login: string; url: string }
+  | { action: 'link'; login: string; url: string; play_clip?: boolean; preview?: import('./chatLinks').ClipPreview }
   | { action: 'twitch'; login: string; page: 'channel' | 'drops' | 'chat' | 'browser' }
   | { action: 'draft'; actor?: string; parent?: string; login: string; value: string }
   | { action: 'anchor'; login: string; value: ScrollAnchor | null }
@@ -152,7 +152,9 @@ const assignStripes = props.stripes ?? chatStripes<string>()
 const stripes = computed(() => assignStripes(timeline.value.filter(row => !row.compact), row => row.line.id))
 const linesById = computed(() => new Map(timeline.value.map(({line}) => [line.id, line])))
 const lastSaved = computed(() => timeline.value.map(row => row.saved).lastIndexOf(true))
-function clearBackfill() {
+function clearBackfill(event:Event) {
+  const channels = (event as CustomEvent<[string,string][]>).detail
+  if (channels && !channels.some(([id]) => id === room.value?.broadcaster)) return
   if (!room.value?.backfill?.length) return
   const anchor = readAnchor()
   room.value.backfill = []

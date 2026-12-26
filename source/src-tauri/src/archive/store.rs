@@ -12,7 +12,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const FILE: &str = "casterwall-chat.sqlite3";
 pub(super) const RECENT: &str =
     "SELECT mid,uid,author,login,color,body,sent,emotes,source,badges,bits FROM messages
-    WHERE channel=? ORDER BY sent DESC,seq DESC LIMIT 100";
+    WHERE channel=? AND seq>coalesce((SELECT max(CAST(id AS INTEGER)) FROM removed
+    WHERE channel=?1 AND kind='pending'),0) ORDER BY sent DESC,seq DESC LIMIT 100";
 const MAGIC: i32 = 0x43574348;
 pub const MB: u64 = 1_000_000;
 pub const DEFAULT_BYTES: u64 = 512 * MB;
@@ -20,6 +21,32 @@ const REPLAY: i64 = 86_340_000;
 
 pub fn directory(root: &Path) -> PathBuf {
     root.join("chat-history")
+}
+
+#[cfg(unix)]
+fn available_space(path: &Path) -> Result<u64> {
+    let stat = rustix::fs::statvfs(path)?;
+    Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+#[cfg(windows)]
+fn available_space(path: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut bytes = 0;
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut bytes,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(bytes)
 }
 
 fn check(root: &Path) -> Result<bool> {
@@ -69,7 +96,8 @@ fn check(root: &Path) -> Result<bool> {
             return Err("sidecar".into());
         }
         if suffix == "-journal" && path.try_exists()? {
-            if path.metadata()?.len() < 512 {
+            let len = path.metadata()?.len();
+            if len != 0 && len < 512 {
                 return Err("journal length".into());
             }
             #[cfg(unix)]
@@ -78,6 +106,9 @@ fn check(root: &Path) -> Result<bool> {
                 if path.metadata()?.nlink() != 1 {
                     return Err("journal link".into());
                 }
+            }
+            if len == 0 {
+                continue;
             }
             let mut magic = [0; 28];
             fs::File::open(path)?.read_exact(&mut magic)?;
@@ -138,6 +169,13 @@ pub fn purge(root: &Path) -> Result<()> {
         let _ = fs::remove_dir(dir);
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DeletePlan {
+    Steps,
+    Rebuild,
+    Clear,
 }
 
 pub(super) struct Store {
@@ -215,6 +253,9 @@ impl Store {
         if !db.column_exists(None, "messages", "badges")? {
             db.execute("ALTER TABLE messages ADD COLUMN badges TEXT", [])?;
         }
+        if !db.column_exists(None, "messages", "twitch_sent")? {
+            db.execute("ALTER TABLE messages ADD COLUMN twitch_sent INTEGER", [])?;
+        }
         Ok(Some(Self {
             db,
             root: root.into(),
@@ -237,12 +278,10 @@ impl Store {
         now: i64,
     ) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM removed WHERE until_ms<=?", [now - REPLAY])?;
-        let last: Option<i64> = tx.query_row("SELECT max(sent) FROM messages", [], |r| r.get(0))?;
-        if last.is_some_and(|last| last > now) {
-            Self::delete(&tx, "sent>?", [now])?;
-            Self::reset_empty_index(&tx)?
-        }
+        tx.execute(
+            "DELETE FROM removed WHERE kind NOT IN ('cutoff','cutoff-time','cutoff-id','pending','cutoff-lookup') AND until_ms<=?",
+            [now - REPLAY],
+        )?;
         for change in batch {
             let channel = &change.channel;
             let sent = change.sent.min(now);
@@ -265,32 +304,47 @@ impl Store {
                         .ok_or("date")?
                         .format("%F")
                         .to_string();
-                    let inserted=tx.prepare_cached("INSERT INTO messages(channel,room,day,sent,mid,uid,login,author,body,color,emotes,source,badges,bits)
-                        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14 WHERE NOT EXISTS
-                        (SELECT 1 FROM removed WHERE channel=?1 AND (kind,id) IN (('all',''),('user',?6),('message',?5)) AND until_ms>=?4)
-                        ON CONFLICT(channel,mid) DO NOTHING")?.execute(params![channel,change.room,day,sent,mid,uid,login,author,body,color,emotes,source,badges,bits])?;
+                    let inserted=tx.prepare_cached("INSERT INTO messages(channel,room,day,sent,mid,uid,login,author,body,color,emotes,source,badges,bits,twitch_sent)
+                        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15 WHERE NOT EXISTS
+                        (SELECT 1 FROM removed WHERE channel=?1 AND (((kind,id) IN (('all',''),('user',?6)) AND until_ms>=coalesce(nullif(?15,0),?4)) OR (kind='cutoff' AND id='' AND until_ms>=?4) OR (kind='message' AND id=?5)))
+                        AND NOT EXISTS (SELECT 1 FROM removed WHERE channel=?1 AND kind='cutoff-time' AND id=''
+                            AND ?15 IS NOT 0 AND until_ms>coalesce(?15,?4))
+                        AND NOT EXISTS (SELECT 1 FROM removed WHERE channel=?1 AND kind='cutoff-id' AND id=?5)
+                        ON CONFLICT(channel,mid) DO NOTHING")?.execute(params![channel,change.room,day,sent,mid,uid,login,author,body,color,emotes,source,badges,bits,change.twitch_sent])?;
                     if inserted > 0 {
                         tx.prepare_cached("INSERT INTO words(rowid,body) VALUES(?,?)")?
                             .execute(params![tx.last_insert_rowid(), body])?;
                     }
                 }
                 super::Event::Remove { kind, id } => {
+                    let cutoff = change
+                        .twitch_sent
+                        .filter(|time| *time != 0)
+                        .unwrap_or(change.sent);
                     match *kind {
                         "message" => Self::delete(&tx, "channel=? AND mid=?", [channel, id])?,
                         "user" => Self::delete(
                             &tx,
-                            "channel=? AND uid=? AND sent<=?",
-                            params![channel, id, sent],
+                            "channel=? AND uid=? AND coalesce(nullif(twitch_sent,0),sent)<=?",
+                            params![channel, id, cutoff],
                         )?,
-                        _ => Self::delete(&tx, "channel=? AND sent<=?", params![channel, sent])?,
+                        _ => Self::delete(
+                            &tx,
+                            "channel=? AND coalesce(nullif(twitch_sent,0),sent)<=?",
+                            params![channel, cutoff],
+                        )?,
                     };
                     Self::reset_empty_index(&tx)?;
-                    tx.execute("INSERT INTO removed VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)",params![channel,kind,id,if *kind=="message"{now}else{sent}])?;
+                    tx.execute("INSERT INTO removed VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)",params![channel,kind,id,if *kind=="message"{now}else{cutoff}])?;
                 }
             }
         }
         tx.commit()?;
-        self.trim()
+        if self.pending_delete()? {
+            Ok(())
+        } else {
+            self.trim()
+        }
     }
 
     fn clear_all(db: &Connection) -> Result<()> {
@@ -324,6 +378,179 @@ impl Store {
         }
         Ok(())
     }
+    pub fn pending_delete(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM removed WHERE kind='pending')",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn begin_delete(&mut self, channels: &[String]) -> Result<Vec<(String, String)>> {
+        let space = available_space(&directory(&self.root))?;
+        self.begin_delete_with_space(channels, space)
+    }
+
+    pub(super) fn begin_delete_with_space(
+        &mut self,
+        channels: &[String],
+        space: u64,
+    ) -> Result<Vec<(String, String)>> {
+        if space < usage(&self.root)? + 8 * MB {
+            return Err("insufficient space for chat history deletion".into());
+        }
+        let tx = self.db.transaction()?;
+        let boundary: i64 =
+            tx.query_row("SELECT coalesce(max(seq),0) FROM messages", [], |row| {
+                row.get(0)
+            })?;
+        let mut selected = Vec::new();
+        for channel in channels {
+            use rusqlite::OptionalExtension;
+            let room = tx
+                .query_row(
+                    "SELECT room FROM messages WHERE channel=? ORDER BY sent DESC,seq DESC LIMIT 1",
+                    [channel],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(room) = room {
+                tx.execute(
+                    "INSERT INTO removed VALUES(?,'cutoff-lookup',?,?)",
+                    params![channel, boundary.to_string(), i64::MAX],
+                )?;
+                tx.execute(
+                    "INSERT INTO removed VALUES(?,'pending',?,?)",
+                    params![channel, boundary.to_string(), i64::MAX],
+                )?;
+                selected.push((channel.clone(), room));
+            }
+        }
+        tx.commit()?;
+        Ok(selected)
+    }
+
+    pub fn prepare_delete_cutoff(&mut self) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let pending = {
+            let mut stmt = tx.prepare(
+                "SELECT channel,CAST(id AS INTEGER) FROM removed WHERE kind='cutoff-lookup'",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (channel, boundary) in pending {
+            let cutoff: i64 = tx.query_row(
+                    "SELECT coalesce(max(nullif(twitch_sent,0)),max(CASE WHEN twitch_sent IS NULL THEN sent END),0) FROM messages WHERE channel=? AND seq<=?",
+                    params![channel,boundary],
+                    |row| row.get(0),
+                )?;
+            tx.execute("INSERT INTO removed VALUES(?,'cutoff-time','',?) ON CONFLICT DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)", params![channel,cutoff])?;
+            tx.execute("DELETE FROM removed WHERE channel=?1 AND kind='cutoff-id' AND until_ms<(SELECT until_ms FROM removed WHERE channel=?1 AND kind='cutoff-time' AND id='')", [&channel])?;
+            tx.execute("INSERT INTO removed SELECT channel,'cutoff-id',mid,?2 FROM messages WHERE channel=?1 AND seq<=?3 AND coalesce(twitch_sent,sent)=?2 AND ?2=(SELECT until_ms FROM removed WHERE channel=?1 AND kind='cutoff-time' AND id='') ON CONFLICT DO UPDATE SET until_ms=excluded.until_ms", params![channel,cutoff,boundary])?;
+        }
+        tx.execute("DELETE FROM removed WHERE kind='cutoff-lookup'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn prepare_delete_interruptibly(
+        &mut self,
+        interrupted: impl FnMut() -> bool + Send + 'static,
+    ) -> Result<()> {
+        self.db.progress_handler(1000, Some(interrupted));
+        let result = self.prepare_delete_cutoff();
+        self.db.progress_handler(0, None::<fn() -> bool>);
+        result
+    }
+
+    pub fn delete_plan(&self) -> Result<DeletePlan> {
+        let (selected, total): (u64, u64) = self.db.query_row(
+            "SELECT coalesce(sum((SELECT count(*) FROM messages
+                WHERE channel=removed.channel AND seq<=CAST(removed.id AS INTEGER))),0),
+                (SELECT count(*) FROM messages) FROM removed WHERE kind='pending'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(if selected > 0 && selected == total {
+            DeletePlan::Clear
+        } else if selected >= 1000 && selected * 80 >= total {
+            DeletePlan::Rebuild
+        } else {
+            DeletePlan::Steps
+        })
+    }
+
+    pub fn delete_rebuild(
+        &mut self,
+        plan: DeletePlan,
+        interrupted: impl FnMut() -> bool + Send + 'static,
+    ) -> Result<()> {
+        let cache_size = self
+            .db
+            .pragma_query_value(None, "cache_size", |row| row.get::<_, i64>(0))?;
+        self.db.pragma_update(None, "cache_size", -65_536)?;
+        self.db.progress_handler(1000, Some(interrupted));
+        let result = self.rebuild_selected(plan);
+        self.db.progress_handler(0, None::<fn() -> bool>);
+        self.db.pragma_update(None, "cache_size", cache_size)?;
+        result
+    }
+
+    fn rebuild_selected(&mut self, plan: DeletePlan) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let boundary: Option<i64> = tx.query_row(
+            "SELECT max(CAST(id AS INTEGER)) FROM removed WHERE kind='pending'",
+            [],
+            |row| row.get(0),
+        )?;
+        let Some(boundary) = boundary else {
+            return Ok(());
+        };
+        let latest: i64 = tx.query_row("SELECT coalesce(max(seq),0) FROM messages", [], |row| {
+            row.get(0)
+        })?;
+        if plan == DeletePlan::Clear && latest <= boundary {
+            Self::clear_all(&tx)?;
+        } else {
+            tx.execute("INSERT INTO words(words) VALUES('delete-all')", [])?;
+            tx.execute(
+                "DELETE FROM messages WHERE channel IN (SELECT channel FROM removed WHERE kind='pending') AND seq<=?",
+                [boundary],
+            )?;
+            tx.execute("INSERT INTO words(words) VALUES('rebuild')", [])?;
+        }
+        tx.execute("DELETE FROM removed WHERE kind='pending'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_step(&mut self) -> Result<bool> {
+        use rusqlite::OptionalExtension;
+        let tx = self.db.transaction()?;
+        let pending = tx.query_row("SELECT channel,CAST(id AS INTEGER) FROM removed WHERE kind='pending' ORDER BY channel LIMIT 1",
+            [], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?))).optional()?;
+        let Some((channel, boundary)) = pending else {
+            return Ok(true);
+        };
+        let deleted = Self::delete(
+            &tx,
+            "seq IN (SELECT seq FROM messages WHERE channel=? AND seq<=? ORDER BY sent DESC,seq DESC LIMIT 32)",
+            params![channel, boundary],
+        )?;
+        if deleted == 0 {
+            tx.execute(
+                "DELETE FROM removed WHERE channel=? AND kind='pending'",
+                [&channel],
+            )?;
+        }
+        Self::reset_empty_index(&tx)?;
+        tx.commit()?;
+        Ok(false)
+    }
+
     pub fn clear_messages(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
         Self::clear_all(&tx)?;
@@ -432,6 +659,7 @@ impl Store {
             let (sent, seq) = q.before.unwrap_or((i64::MAX, i64::MAX));
             let mut statement = self.db.prepare(
                 "SELECT mid,sent,seq,body,badges FROM messages WHERE channel=? AND uid=?
+                 AND seq>coalesce((SELECT max(CAST(id AS INTEGER)) FROM removed WHERE channel=?1 AND kind='pending'),0)
                  AND (sent,seq)<(?,?) ORDER BY sent DESC,seq DESC LIMIT 51",
             )?;
             let mut rows = statement
@@ -451,15 +679,22 @@ impl Store {
                 SELECT min(channel) FROM messages
                 UNION ALL SELECT (SELECT min(channel) FROM messages WHERE channel>id)
                 FROM channels WHERE id IS NOT NULL
-            ) SELECT id,(SELECT room FROM messages WHERE channel=id AND day=(SELECT max(day) FROM messages WHERE channel=id) ORDER BY sent DESC LIMIT 1)
+            ) SELECT id,(SELECT room FROM messages WHERE channel=id ORDER BY sent DESC,seq DESC LIMIT 1),
+            CASE WHEN ? THEN (SELECT count(*) FROM messages WHERE channel=id) END
             FROM channels WHERE id IS NOT NULL ORDER BY 2",
         )?;
-        let rooms = channels
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        let details = channels
+            .query_map([q.channel.is_empty() && q.action != "refresh"], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<u64>>(2)?,
+                ))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let channel = rooms
+        let channel = details
             .iter()
-            .find(|(id, _)| *id == q.channel)
+            .find(|(id, _, _)| *id == q.channel)
             .map(|v| v.0.as_str())
             .unwrap_or("");
         let mut dates = self
@@ -475,8 +710,16 @@ impl Store {
             .unwrap_or("");
         let keyword = q.keyword.trim();
         let user = q.user.trim();
+        let rooms: Vec<_> = details.iter().map(|(id, room, _)| (id, room)).collect();
         let mut page =
             json!({"rooms":rooms,"channel":channel,"days":days,"day":day,"rows":[],"more":false});
+        if q.channel.is_empty() && q.action != "refresh" {
+            page["counts"] = details
+                .iter()
+                .filter_map(|(id, _, count)| count.map(|count| (id.clone(), json!(count))))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+        }
         if channel.is_empty()
             || day != q.day
             || (day.is_empty() && keyword.is_empty() && user.is_empty())

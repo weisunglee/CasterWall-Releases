@@ -161,13 +161,13 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
         Part::Player => {
             let save = if main {
                 format!(
-                    "preferences=>{}",
-                    post(key, "player_preferences:preferences")
+                    "(preferences,shortcut_request)=>{}",
+                    post(key, "player_preferences:preferences,shortcut_request")
                 )
             } else {
                 format!(
-                    "preferences=>{{if (Object.keys(preferences).length === 1 && ['audio_follows_selection','enlarge_selected_slot'].some(field=>typeof preferences[field] === 'boolean')) {}}}",
-                    post(key, "player_preferences:preferences")
+                    "(preferences,shortcut_request)=>{{if (Object.keys(preferences).length === 1 && ['audio_follows_selection','enlarge_selected_slot'].some(field=>typeof preferences[field] === 'boolean')) {}}}",
+                    post(key, "player_preferences:preferences,shortcut_request")
                 )
             };
             define(
@@ -186,13 +186,13 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
             };
             let save = post(
                 key,
-                "wall,visible,patrol,playback,channel_audio,audio_revision,change_source,wall_revision:window.__cwWallRevision",
+                "wall,visible,patrol,playback,channel_audio,audio_revision,change_source,wall_revision:window.__cwWallRevision,shortcut_request",
             );
-            format!("if (!window.casterSaveWall) {{ window.casterPaneWidths={panes}; window.casterInitialWall=JSON.parse({initial});{lists} Object.defineProperty(window,'casterSaveWall',{{value:(wall,visible,patrol,playback,channel_audio,audio_revision,change_source)=>{save}}}); }}")
+            format!("if (!window.casterSaveWall) {{ window.casterPaneWidths={panes}; window.casterInitialWall=JSON.parse({initial});{lists} Object.defineProperty(window,'casterSaveWall',{{value:(wall,visible,patrol,playback,channel_audio,audio_revision,change_source,shortcut_request)=>{save}}}); }}")
         }
         Part::LiveChat => {
             let (preferences, recent, chat) = (
-                format!("{{key:{key},chat_preferences:request.value}}"),
+                format!("{{key:{key},chat_preferences:request.value,shortcut_request:request.shortcutRequest}}"),
                 format!("{{key:{key},recent_emotes:request.item}}"),
                 format!("{{key:{key},live_chat:request}}"),
             );

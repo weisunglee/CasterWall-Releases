@@ -68,7 +68,7 @@ const formatter = new Intl.DateTimeFormat('en-GB', { hour:'2-digit', minute:'2-d
 </script>
 
 <template>
-  <ChatNotice v-if="line.notice" :login="login" :notice="line.notice" :line="line" :badges="badges" :nickname="nickname" :parts="parts">
+  <ChatNotice v-if="line.notice" :login="login" :clip-actor="clipActor" :notice="line.notice" :line="line" :badges="badges" :nickname="nickname" :parts="parts">
     <time v-if="timestamps" :datetime="instant ? line.timestamp : undefined">{{ instant ? formatter.format(instant) : '--:--:--' }}</time>
     <template #tail><ChatClip v-if="clip && clipActor" v-bind="clip" :actor="clipActor" :login="login"/></template>
   </ChatNotice>
@@ -88,7 +88,7 @@ const formatter = new Intl.DateTimeFormat('en-GB', { hour:'2-digit', minute:'2-d
         <strong v-else :style="{ color: nickname }">{{ author }}</strong><span aria-hidden="true">{{ line.action ? ' ' : ': ' }}</span><span v-if="line.highlighted" class="visually-hidden">{{ t('Highlighted message') }}</span>
         <span v-if="mentioned" class="visually-hidden">{{ t('Mentions you') }}</span>
         <DeletedBody v-if="line.deleted" :text="line.text"/>
-        <ChatBody v-else :parts="parts" :login="login" :openable="openable" @enlarge="$emit('enlarge', $event)"
+        <ChatBody v-else :parts="parts" :login="login" :clip-actor="clipActor" :openable="openable" @enlarge="$emit('enlarge', $event)"
           @profile="(profile, event) => emit('profile', profile.user, profile.author, profile.author_login, event)"/>
       </div>
       <slot name="actions"/>

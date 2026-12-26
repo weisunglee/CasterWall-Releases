@@ -2,11 +2,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const ACTIONS: [(&str, &str); 11] = [
+const ACTIONS: [(&str, &str); 13] = [
     ("mute", "KeyM"),
     ("zoom", "KeyZ"),
     ("chat", "KeyC"),
     ("toolbar", ""),
+    ("volumeUp", "Equal"),
+    ("volumeDown", "Minus"),
     ("solo", ""),
     ("enlarge", ""),
     ("follow", ""),
@@ -19,6 +21,7 @@ const ACTIONS: [(&str, &str); 11] = [
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Shortcuts {
     version: u8,
+    #[serde(serialize_with = "serialize_bindings")]
     bindings: BTreeMap<String, Option<Chord>>,
 }
 
@@ -27,6 +30,77 @@ pub(super) struct Shortcuts {
 struct Chord {
     code: String,
     shift: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    ctrl: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    alt: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    meta: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+impl Chord {
+    fn volume_key(&self) -> bool {
+        matches!(self.code.as_str(), "Minus" | "Equal")
+    }
+
+    fn extended(&self) -> bool {
+        self.ctrl || self.alt || self.meta || self.volume_key() || self.code.starts_with(['D', 'F'])
+    }
+
+    fn allowed(&self, direction: bool) -> bool {
+        if [self.shift, self.ctrl, self.alt, self.meta]
+            .into_iter()
+            .filter(|held| *held)
+            .count()
+            > 2
+        {
+            return false;
+        }
+        if self.volume_key() {
+            return (self.code != "Equal" || !self.shift) && (self.alt || self.ctrl == self.meta);
+        }
+        match self.code.as_bytes() {
+            [b'K', b'e', b'y', b'A'..=b'Z']
+            | [b'D', b'i', b'g', b'i', b't', b'0'..=b'9']
+            | [b'F', b'1'..=b'9']
+            | [b'F', b'1', b'0'..=b'9']
+            | [b'F', b'2', b'0'..=b'4'] => true,
+            _ => {
+                direction
+                    && !self.shift
+                    && !self.extended()
+                    && matches!(
+                        self.code.as_str(),
+                        "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"
+                    )
+            }
+        }
+    }
+}
+
+fn serialize_bindings<S: serde::Serializer>(
+    bindings: &BTreeMap<String, Option<Chord>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    let mut extended = BTreeMap::new();
+    for (action, chord) in bindings {
+        if let Some(chord) = chord.as_ref().filter(|chord| chord.extended()) {
+            map.serialize_entry(action, &Option::<Chord>::None)?;
+            extended.insert(action, chord);
+        } else {
+            map.serialize_entry(action, chord)?;
+        }
+    }
+    if !extended.is_empty() {
+        map.serialize_entry("extended", &extended)?;
+    }
+    map.end()
 }
 
 impl Shortcuts {
@@ -44,21 +118,26 @@ impl Shortcuts {
             return None;
         }
         let mut result = Self::defaults();
+        let extended = bindings.get("extended").and_then(Value::as_object);
         for (action, default) in ACTIONS {
             let Some(value) = bindings.get(action) else {
                 continue;
             };
-            if value.is_null() {
-                result.bindings.insert(action.into(), None);
-            } else if let Ok(chord) = serde_json::from_value::<Chord>(value.clone()) {
-                let letter = matches!(chord.code.as_bytes(), [b'K', b'e', b'y', b'A'..=b'Z']);
-                let arrow = matches!(
-                    chord.code.as_str(),
-                    "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"
-                );
-                if letter || (arrow && !chord.shift && default.starts_with("Arrow")) {
-                    result.bindings.insert(action.into(), Some(chord));
-                }
+            let cleared = value.is_null();
+            let entry = if cleared {
+                extended
+                    .and_then(|entries| entries.get(action))
+                    .unwrap_or(value)
+            } else {
+                value
+            };
+            let chord = serde_json::from_value::<Chord>(entry.clone())
+                .ok()
+                .filter(|chord| {
+                    chord.allowed(default.starts_with("Arrow")) && cleared == chord.extended()
+                });
+            if cleared || chord.is_some() {
+                result.bindings.insert(action.into(), chord);
             }
         }
         loop {
@@ -67,6 +146,9 @@ impl Shortcuts {
                     (!default.is_empty()).then(|| Chord {
                         code: default.into(),
                         shift: false,
+                        ctrl: false,
+                        alt: false,
+                        meta: false,
                     })
                 })
             });

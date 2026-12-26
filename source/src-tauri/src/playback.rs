@@ -138,6 +138,7 @@ struct SessionEntry {
 pub struct Hub {
     secret: String,
     gql: Gql,
+    clips: crate::clip_playback::Clips,
     filter: Option<Arc<dyn Filter>>,
     epoch: AtomicU64,
     clock: AtomicI64,
@@ -342,7 +343,7 @@ fn rewrite(
     (out.join("\n"), kept)
 }
 
-fn reply(status: StatusCode, mime: &'static str, body: Body) -> Response<Body> {
+pub(crate) fn reply(status: StatusCode, mime: &'static str, body: Body) -> Response<Body> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
@@ -372,6 +373,7 @@ impl Hub {
     pub(crate) fn with(gql: Gql, filter: Option<Arc<dyn Filter>>) -> Arc<Self> {
         Arc::new(Self {
             secret: hex(16),
+            clips: crate::clip_playback::Clips::new(gql.clone()),
             gql,
             filter,
             epoch: Default::default(),
@@ -627,7 +629,12 @@ impl Hub {
         Ok(reply(StatusCode::OK, SEGMENT, Body::from_stream(stream)))
     }
 
-    pub async fn respond(&self, method: &Method, rest: &str) -> Response<Body> {
+    pub async fn respond(
+        &self,
+        method: &Method,
+        rest: &str,
+        headers: &axum::http::HeaderMap,
+    ) -> Response<Body> {
         let (rest, query) = match rest.split_once('?') {
             Some((rest, query)) => (rest, Some(query)),
             None => (rest, None),
@@ -637,6 +644,17 @@ impl Hub {
         let route = (parts.next(), parts.next(), parts.next(), parts.next());
         let result = match route {
             _ if !authorized || method != Method::GET => Err(StatusCode::NOT_FOUND),
+            (Some("clip"), Some(slug), Some(file), None)
+                if query.is_none()
+                    && (matches!(file, "qualities" | "qualities-hevc" | "qualities-h264")
+                        || file.ends_with(".mp4")) =>
+            {
+                return self
+                    .clips
+                    .respond(slug, file, headers)
+                    .await
+                    .unwrap_or_else(|status| reply(status, "text/plain", Body::empty()));
+            }
             (Some("seg"), Some(_), None, None) => {
                 let (signature, encoded) = query.and_then(|query| query.split_once('/')).unzip();
                 return self

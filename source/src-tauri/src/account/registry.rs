@@ -659,7 +659,7 @@ pub(super) enum Asked {
     PaneWidths(super::panes::Widths),
     MoveSlot(SlotMove),
     ConfirmGrow(ConfirmGrow),
-    PlayerPatch(super::SelectionPatch),
+    PlayerPatch(super::PlayerPatch),
     Other,
 }
 
@@ -756,7 +756,12 @@ pub(super) fn asked(
         | Name::RecentEmotes
         | Name::LiveChat => Some(Asked::Other),
         Name::PlayerPreferences => super::PlayerPatch::parse(body, key)
-            .filter(|patch| !matches!(patch, super::SelectionPatch::Shortcuts(_)))
+            .filter(|patch| {
+                !matches!(
+                    patch.player_preferences,
+                    super::SelectionPatch::Shortcuts(_)
+                )
+            })
             .map(Asked::PlayerPatch),
         Name::ChannelSearch
         | Name::ChannelGroups
@@ -825,6 +830,7 @@ pub(super) struct Registry {
     changed: bool,
     places: OpenWalls,
     patrol_audio: Vec<u8>,
+    clip_audio_wall: Option<u8>,
     audio_fallback: bool,
     audio_muted: bool,
     reopened: bool,
@@ -858,6 +864,7 @@ impl Registry {
             load_cycle: 0,
             places,
             patrol_audio: Vec::new(),
+            clip_audio_wall: None,
             audio_fallback: false,
             audio_muted: false,
             reopened: false,
@@ -930,16 +937,55 @@ impl Registry {
             .last()
             .map(u8::to_string)
             .unwrap_or("undefined".into());
-        format!("window.__cwPatrolAudioWall={patrol}; window.__cwAudioFocus={detail}; window.dispatchEvent(new CustomEvent('cw-audio-focus',{{detail:window.__cwAudioFocus}}));")
+        let clip = self
+            .clip_audio_wall
+            .map(|wall| wall.to_string())
+            .unwrap_or("undefined".into());
+        format!("window.__cwClipAudioWall={clip}; window.__cwPatrolAudioWall={patrol}; window.__cwAudioFocus={detail}; window.dispatchEvent(new CustomEvent('cw-audio-focus',{{detail:window.__cwAudioFocus}}));")
+    }
+
+    pub(super) fn audio_focus_request(
+        &mut self,
+        wall: u8,
+        request: super::AudioFocusRequest,
+    ) -> Vec<Action> {
+        match request {
+            super::AudioFocusRequest::Select(slot) => self.set_audio_focus(wall, slot),
+            super::AudioFocusRequest::Command(request) => {
+                self.set_audio_focus(wall, Some(request.command))
+            }
+            super::AudioFocusRequest::Patrol(request) => self.patrol_audio(wall, request.patrol),
+            super::AudioFocusRequest::Clip(request) => self.clip_audio(wall, request.clip),
+            super::AudioFocusRequest::Move(movement) => {
+                let actions = self.move_audio_focus(wall, movement.from, wall, movement.to);
+                if actions.is_empty() {
+                    vec![Action::Script(wall, self.audio_focus_script())]
+                } else {
+                    actions
+                }
+            }
+        }
+    }
+
+    pub(super) fn clip_audio(&mut self, wall: u8, active: bool) -> Vec<Action> {
+        if active {
+            self.clip_audio_wall = Some(wall);
+        } else if self.clip_audio_wall == Some(wall) {
+            self.clip_audio_wall = None;
+        } else {
+            return Vec::new();
+        }
+        vec![Action::AudioFocus(self.audio_focus_script())]
     }
 
     pub(super) fn patrol_audio(&mut self, wall: u8, active: bool) -> Vec<Action> {
         let before = self.patrol_audio.last().copied();
+        let cleared_clip = active && self.clip_audio_wall.take().is_some();
         self.patrol_audio.retain(|&other| other != wall);
         if active {
             self.patrol_audio.push(wall);
         }
-        if before == self.patrol_audio.last().copied() {
+        if !cleared_clip && before == self.patrol_audio.last().copied() {
             return Vec::new();
         }
         vec![Action::AudioFocus(self.audio_focus_script())]
@@ -949,7 +995,12 @@ impl Registry {
         if slot.is_some_and(|slot| slot > 0) {
             self.patrol_audio.clear();
         }
-        self.update_audio_focus(wall, slot)
+        let cleared_clip = self.clip_audio_wall.take().is_some();
+        let mut actions = self.update_audio_focus(wall, slot);
+        if cleared_clip && actions.is_empty() {
+            actions.push(Action::AudioFocus(self.audio_focus_script()));
+        }
+        actions
     }
 
     fn update_audio_focus(&mut self, wall: u8, slot: Option<u8>) -> Vec<Action> {
@@ -1007,6 +1058,7 @@ impl Registry {
                 ..Report::default()
             },
         );
+        actions.extend(self.clip_audio(wall, false));
         actions.extend(self.patrol_audio(wall, false));
         actions.extend(self.remember(wall, true));
         self.bases.loaded(wall);
@@ -1019,7 +1071,8 @@ impl Registry {
         }
         self.renderer_save(wall);
         self.finish_restore(wall);
-        let mut actions = self.patrol_audio(wall, false);
+        let mut actions = self.clip_audio(wall, false);
+        actions.extend(self.patrol_audio(wall, false));
         actions.extend(self.update_audio_focus(wall, Some(0)));
         self.full_walls.remove(&wall);
         self.invalidate_grows(wall);

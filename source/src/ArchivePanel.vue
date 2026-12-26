@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import ChatBadge, { type BadgeRecord } from './ChatBadge.vue'
+import { Trash } from 'pulsoicon-vue/icons/trash'
 import EditAction from './EditAction.vue'
-import { msg, t } from './i18n'
+import { locale, msg, t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { Channel } from './channels'
@@ -15,9 +16,10 @@ declare global {
 }
 
 interface Row { badge_record?:BadgeRecord; day:string; color?:string|null; sent:number; seq:number; login:string; author:string; text:string }
-interface Page { rooms:[string,string][]; days:string[]; channel:string; day:string; rows:Row[]; more:boolean }
+interface Page { rooms:[string,string][]; counts?:Record<string,number>; days:string[]; channel:string; day:string; rows:Row[]; more:boolean }
 interface Snapshot {
   request:string; path:string; bytes:number|null; pendingFolder:boolean; authorized:boolean; unverified:boolean
+  deleting?:boolean; deleteFailed?:boolean
   active:boolean; warning:string; limitBytes:number; page:Page|null
 }
 function badgeImage(id?: string|null) {
@@ -43,6 +45,38 @@ const usageText = computed(() => {
 })
 const limit = ref<number|''>(512)
 const validLimit = computed(() => typeof limit.value === 'number' && Number.isInteger(limit.value) && limit.value >= 4 && limit.value <= 4096)
+const counts = ref<Record<string,number>>({})
+const formatCount = computed(() => new Intl.NumberFormat(locale.value))
+const selecting = ref(false)
+const deleting = ref(false)
+const recovering = ref(false)
+const selection = ref(new Set<string>())
+const deleteButton = ref<InstanceType<typeof EditAction>>()
+const cancelButton = ref<InstanceType<typeof EditAction>>()
+const busy = computed(() => deleting.value || recovering.value)
+const selectedHeading = computed(() => t(selection.value.size === 1
+  ? msg('{a} channel selected') : msg('{a} channels selected'), { a:selection.value.size }))
+function toggleRoom(id:string) {
+  if (selection.value.has(id)) selection.value.delete(id)
+  else if (selection.value.size < 128) selection.value.add(id)
+}
+function startSelection() {
+  selecting.value = true
+  nextTick(() => cancelButton.value?.$el.focus())
+}
+function cancelSelection(event?:KeyboardEvent) {
+  if (!selecting.value || busy.value) return
+  event?.stopPropagation()
+  event?.preventDefault()
+  selecting.value = false
+  error.value = ''
+  selection.value.clear()
+  nextTick(() => deleteButton.value?.$el.focus())
+}
+function countLabel(id:string) {
+  const count = counts.value[id] ?? 0
+  return t(count === 1 ? msg('{a} message') : msg('{a} messages'), { a:formatCount.value.format(count) })
+}
 const rooms = computed(() => {
   const profiles = new Map(props.followed?.map(profile => [profile.broadcaster_id,profile]))
   return (page.value?.rooms ?? []).map(([id,stored]) => {
@@ -78,6 +112,7 @@ const time = new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',se
 let request = ''
 let refresh: ReturnType<typeof setInterval>
 let timeout: ReturnType<typeof setTimeout>
+let recovery: ReturnType<typeof setTimeout>
 let debounce: ReturnType<typeof setTimeout> | undefined
 let background = false
 let applied = { user:'',keyword:'' }
@@ -119,15 +154,16 @@ function load(action = 'query', top = 0) {
     return
   }
   pending.value = !background
-  error.value = ''
+  if (!recovering.value) error.value = ''
   if (action !== 'refresh') {
     confirm.value = ''
   }
   request = crypto.randomUUID()
   clearTimeout(timeout)
-  timeout = setTimeout(failed,15000)
+  if (action === 'delete') deleting.value = true
+  else timeout = setTimeout(failed,15000)
   const form = action === 'limit' && validLimit.value ? { limit:limit.value }
-    : {}
+    : action === 'delete' ? { channels:[...selection.value] } : {}
   window.casterArchive({ request, action, ...form, channel:channel.value, day:day.value,
     before:cursors.value.at(-1), ...applied })
 }
@@ -136,6 +172,15 @@ function failed(event?:Event) {
   clearTimeout(timeout)
   request = ''
   pending.value = false
+  if (deleting.value) {
+    deleting.value = false
+    error.value = t('Could not delete the selected chat history. Check available disk space and try again.')
+    return
+  }
+  if (recovering.value) {
+    recovery = setTimeout(() => load('query'),1000)
+    return
+  }
   if (background) return
   confirm.value = ''
   snapshot.value = undefined
@@ -144,10 +189,36 @@ function failed(event?:Event) {
 function receive(event:Event) {
   const result = (event as CustomEvent<Snapshot>).detail
   if (!request || result.request !== request) return
+  if (result.deleting && deleting.value) {
+    error.value = result.warning
+    return
+  }
   request = ''
   if (background) restoreRecords = records.value?.scrollTop ?? 0
   clearTimeout(timeout)
   pending.value = false
+  if (result.deleting) {
+    recovering.value = true
+    error.value = result.warning
+    clearTimeout(recovery)
+    recovery = setTimeout(() => load('query'),1000)
+    return
+  }
+  if (recovering.value) error.value = ''
+  recovering.value = false
+  if (deleting.value) {
+    deleting.value = false
+    if (result.deleteFailed) {
+      error.value = result.warning
+      return
+    }
+    cancelSelection()
+  }
+  if (result.page?.counts) counts.value = result.page.counts
+  if (background && result.page?.rooms.some(([id]) => !(id in counts.value))) {
+    load('query',restoreRecords)
+    return
+  }
   if (!result.page && confirm.value !== 'enable') confirm.value = ''
   if (result.limitBytes !== snapshot.value?.limitBytes) limit.value = result.limitBytes / mb
   if (channel.value !== (result.page?.channel ?? '') || day.value !== (result.page?.day ?? '')) {
@@ -199,6 +270,7 @@ function older() {
   load()
 }
 onMounted(() => {
+  window.addEventListener('keydown',escapeSelection,true)
   window.addEventListener('cw-archive',receive)
   document.addEventListener('visibilitychange',resume)
   window.addEventListener('focus',resume)
@@ -207,16 +279,21 @@ onMounted(() => {
   load()
   refresh = setInterval(resume,15000)
 })
+function escapeSelection(event:KeyboardEvent) {
+  if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !confirm.value && !document.querySelector('dialog[open]')) cancelSelection(event)
+}
 function searchReady() {
-  if (!pending.value && !request) load(snapshot.value ? 'refresh' : 'query')
+  if (!busy.value && !pending.value && !request) load(snapshot.value ? 'refresh' : 'query')
 }
 watch([() => props.phase, () => props.folder], () => {
-  if (!pending.value) load(snapshot.value ? 'refresh' : 'query')
+  if (!busy.value && !pending.value) load(snapshot.value ? 'refresh' : 'query')
 })
 function resume() {
   if (!document.hidden && snapshot.value?.active) searchReady()
 }
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown',escapeSelection,true)
+  clearTimeout(recovery)
   clearTimeout(debounce)
   clearInterval(refresh)
   clearTimeout(timeout)
@@ -230,14 +307,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="archive">
-    <div v-if="error" role="alert">{{ error }} <button @click="load()">{{ t('Retry') }}</button></div>
+    <p v-if="busy && !snapshot" role="status">{{ t('Deleting chat history…') }}</p>
+    <div v-if="error && !selecting" role="alert">{{ error }} <button @click="load()">{{ t('Retry') }}</button></div>
     <template v-if="snapshot">
       <template v-if="!channel">
         <div class="group">
           <div class="row">
             {{ t('Chat history') }}
             <input type="checkbox" role="switch" :aria-label="t('Chat history')" :checked="snapshot.active"
-              :disabled="pending || (!snapshot.active && (snapshot.pendingFolder || snapshot.unverified))"
+              :disabled="busy || pending || (!snapshot.active && (snapshot.pendingFolder || snapshot.unverified))"
               @click.prevent="confirm = snapshot.active ? 'disable' : 'enable'">
           </div>
           <div class="usage">
@@ -249,31 +327,49 @@ onBeforeUnmount(() => {
           </div>
           <div class="row">
             <span class="settings-path">{{ snapshot.path }}</span>
-            <button v-if="page" :disabled="pending" @click="confirm='clear'">{{ t('Clear history') }}</button>
+            <button v-if="page" :disabled="busy || pending" @click="confirm='clear'">{{ t('Clear history') }}</button>
           </div>
           <p v-if="snapshot.pendingFolder">{{ t('Existing settings were selected. Reopen the app to apply the new folder before enabling.') }}</p>
           <p v-else-if="snapshot.active && !snapshot.authorized && !guest">{{ t('Read-only while offline. Writing resumes once Twitch permissions are confirmed.') }}</p>
           <p v-if="snapshot.warning" role="alert">{{ snapshot.warning }}</p>
-          <div v-if="page" class="row"><label>{{ t('Capacity') }} <input v-model.number="limit" type="number" min="4" max="4096" step="1"> MB</label>
-            <button :disabled="pending || !validLimit || Number(limit) * mb === snapshot.limitBytes" @click="confirm='limit'">{{ t('Apply') }}</button></div>
+          <div v-if="page" class="row"><label>{{ t('Capacity') }} <input v-model.number="limit" type="number" min="4" max="4096" step="1" :disabled="busy"> MB</label>
+            <button :disabled="busy || pending || !validLimit || Number(limit) * mb === snapshot.limitBytes" @click="confirm='limit'">{{ t('Apply') }}</button></div>
         </div>
         <template v-if="page">
-          <h2>{{ t('Chat history') }}</h2>
+          <div class="row history-heading">
+            <h2 aria-live="polite">{{ selecting ? selectedHeading : t('Chat history') }}</h2>
+            <span v-if="busy" class="history-status" role="status">{{ t('Deleting chat history…') }}</span>
+            <div class="settings-icon-actions">
+              <EditAction v-if="selecting" ref="cancelButton" :disabled="busy" @click="cancelSelection()"/>
+              <EditAction v-if="selecting" save type="button" :label="t('Delete selected chat history')"
+                :disabled="busy || !selection.size" @click="load('delete')"/>
+              <EditAction v-else-if="rooms.length" ref="deleteButton" :disabled="busy || pending"
+                :label="t('Select channels to delete')" @click="startSelection">
+                <Trash :size="17" aria-hidden="true"/>
+              </EditAction>
+            </div>
+          </div>
+          <p v-if="error && selecting" role="alert">{{ error }}</p>
           <p v-if="!rooms.length">{{ t('No history yet. Only messages received after enabling are stored.') }}</p>
           <template v-else>
-            <input type="search" :aria-label="t('Search channels in history')" :placeholder="t('Search by channel name or login')" v-model="roomSearch">
+            <input type="search" :aria-label="t('Search channels in history')" :placeholder="t('Search by channel name or login')" v-model="roomSearch" :disabled="busy">
             <p v-if="!matches.length">{{ t('No matching channels.') }}</p>
             <div v-else-if="pageCount > 1" class="row">
-              <button :disabled="roomPage === 1" @click="roomPage--">{{ t('Previous page') }}</button>
+              <button :disabled="busy || roomPage === 1" @click="roomPage--">{{ t('Previous page') }}</button>
               <span>{{ t('Page {a} / {b}', { a: roomPage, b: pageCount }) }}</span>
-              <button :disabled="roomPage === pageCount" @click="roomPage++">{{ t('Next page') }}</button>
+              <button :disabled="busy || roomPage === pageCount" @click="roomPage++">{{ t('Next page') }}</button>
             </div>
           </template>
-          <button class="room" v-for="room in visibleRooms" :key="room.id" :disabled="pending" @click="navigate(room.id)">
-            <span class="avatar">{{ room.name.slice(0,1) }}<img v-if="room.avatar" :key="room.avatar" :src="room.avatar" alt="" loading="lazy" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true"></span>
+          <component :is="selecting ? 'label' : 'button'" class="room" v-for="room in visibleRooms" :key="room.id"
+            :class="{ selected:selecting && selection.has(room.id) }"
+            :disabled="selecting ? undefined : busy || pending" @click="!selecting && navigate(room.id)">
+            <input v-if="selecting" type="checkbox" :checked="selection.has(room.id)"
+              :disabled="busy || (selection.size >= 128 && !selection.has(room.id))" @change="toggleRoom(room.id)">
+            <span class="avatar" aria-hidden="true">{{ room.name.slice(0,1) }}<img v-if="room.avatar" :key="room.avatar" :src="room.avatar" alt="" loading="lazy" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true"></span>
             <span class="channel-info"><strong>{{ room.name }}</strong><small v-if="room.name !== room.login && room.login" class="handle">@{{ room.login }}</small></span>
-            <span aria-hidden="true">›</span>
-          </button>
+            <small v-if="room.id in counts" class="message-count">{{ countLabel(room.id) }}</small>
+            <span v-if="!selecting" aria-hidden="true">›</span>
+          </component>
         </template>
       </template>
       <template v-else-if="page && current">
@@ -288,13 +384,13 @@ onBeforeUnmount(() => {
         </form>
         <template v-if="!day && !searching">
           <h2>{{ t('Local date') }}</h2>
-          <button class="room" v-for="date in page.days" :key="date" :disabled="pending" @click="navigate(channel,date)">{{ date }}<span aria-hidden="true">›</span></button>
+          <button class="room" v-for="date in page.days" :key="date" :disabled="busy || pending" @click="navigate(channel,date)">{{ date }}<span aria-hidden="true">›</span></button>
         </template>
         <template v-else>
           <div class="row">
-            <button :disabled="pending || !cursors.length" @click="newer()">{{ t('Newer') }}</button>
+            <button :disabled="busy || pending || !cursors.length" @click="newer()">{{ t('Newer') }}</button>
             <span>{{ pageSummary(page.rows.length) }}</span>
-            <button :disabled="pending || !page.more" @click="older">{{ t('Older') }}</button>
+            <button :disabled="busy || pending || !page.more" @click="older">{{ t('Older') }}</button>
           </div>
           <p v-if="!page.rows.length">{{ t('No messages match.') }}</p>
           <div class="records" tabindex="0" ref="records">
@@ -311,8 +407,8 @@ onBeforeUnmount(() => {
         <span v-else>{{ confirm === 'limit' ? t('Set capacity to {a} MB? Lowering the capacity may delete the oldest messages in the shared history.', { a: limit }) : t('This clears the history of every channel shared by guests and all accounts. Recording and capacity settings stay unchanged. This cannot be undone.') }}</span>
         <div class="row">
           <EditAction @click="confirm=''" autofocus/>
-          <button v-if="confirm === 'enable'" :disabled="pending" @click="search(confirm)">{{ t('Agree and enable') }}</button>
-          <EditAction v-else save type="button" :label="t('Confirm')" :disabled="pending" @click="search(confirm)"/>
+          <button v-if="confirm === 'enable'" :disabled="busy || pending" @click="search(confirm)">{{ t('Agree and enable') }}</button>
+          <EditAction v-else save type="button" :label="t('Confirm')" :disabled="busy || pending" @click="search(confirm)"/>
         </div>
       </dialog>
     </template>
@@ -324,6 +420,19 @@ onBeforeUnmount(() => {
 .archive form label { display:grid; gap:3px; font-size:13px; min-width:0; }
 .room { display:flex; width:100%; gap:12px; align-items:center; text-align:left; padding:10px 12px; justify-content:space-between; background:var(--sidebar); border:0; margin-bottom:4px; }
 .room .channel-info,.archive .row strong { color:var(--text); overflow-wrap:anywhere; }
+.history-heading { display:flex; align-items:center; justify-content:space-between; }
+.history-heading h2 { margin-block:0; margin-inline-end:auto; }
+.history-status { color:var(--muted); }
+.room .channel-info { flex:1; min-width:0; }
+.archive .room input[type=checkbox] { display:grid; place-items:center; width:18px; height:18px; padding:0; border:1px solid var(--border); border-radius:4px; background:var(--archive-input-surface); }
+.archive .room input[type=checkbox]:checked { border-color:var(--accent); background:var(--accent); }
+.archive .room input[type=checkbox]::before { content:none; }
+.archive .room input[type=checkbox]:checked::before { content:''; width:8px; height:4px; border:solid var(--switch-on-thumb); border-width:0 0 2px 2px; border-radius:0; background:transparent; transform:translateY(-1px) rotate(-45deg); }
+.room .message-count { color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+label.room { box-sizing:border-box; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+label.room.selected { border-color:var(--edit-primary-border); background:var(--edit-primary-surface); }
+label.room:has(input:focus-visible) { outline:2px solid var(--accent); }
+label.room:has(input:disabled) { cursor:default; }
 .room .handle,.archive .row small { color:var(--muted); }
 .usage { padding:0 0 14px; border-bottom:1px solid var(--section-divider); color:var(--muted); font-size:13px; }
 .usage > div:first-child { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:7px; }

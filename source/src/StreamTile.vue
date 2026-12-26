@@ -29,15 +29,25 @@ import TileIdentity from './TileIdentity.vue'
 import { Volume2 } from 'pulsoicon-vue/icons/volume-2'
 import { VolumeX } from 'pulsoicon-vue/icons/volume-x'
 import HlsPlayer from './HlsPlayer.vue'
+import ClipPlayer from './ClipPlayer.vue'
+import { openChatLinkInBrowser, type WallClip } from './chatLinks'
+import { Film } from 'pulsoicon-vue/icons/film'
+import { ExternalLink } from 'pulsoicon-vue/icons/external-link'
+import { X } from 'pulsoicon-vue/icons/x'
 import { playerAvailable, playerPreferences, wallBinding, masterMuted, masterVolume, switchingWall } from './player'
 
 const { saved, showSaved } = useSaved()
 const props = defineProps<{
-  canEnlargePartially?: boolean; larger?: boolean; linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
+  clip?: WallClip; clipVersion?: number; clipMuted?: boolean; clipSoloMuted?: boolean; canEnlargePartially?: boolean; larger?: boolean; linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
+const clipChannel = computed(() => {
+  if (!props.clip) return ''
+  const url = new URL(props.clip.url)
+  return props.clip.preview?.channel || (url.hostname === 'clips.twitch.tv' ? '' : url.pathname.split('/')[1])
+})
 const counts = new Intl.NumberFormat(locale.value)
 const windowCanMove = () => !!window.casterMoveSlot
 const lockLabel = computed(() => props.locked ? t('Unlock channel') : t('Lock channel'))
-const emit = defineEmits<{toggleLarger: []; toggleLock: []; menuChange: []; select: [count: number]; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
+const emit = defineEmits<{closeClip: []; clipUnmute: []; toggleLarger: []; toggleLock: []; menuChange: []; select: [count: number]; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
 const tile = ref<HTMLElement>()
 const menuButton = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
@@ -66,7 +76,7 @@ watch(() => props.focused, active => {
 const reduceLabel = computed(() => props.smallerLayout === 1 ? t('Switch to 1 slot') : t('Switch to {a} slots', { a: props.smallerLayout }))
 watch(zoomRequest, request => {
   if (!request) return
-  if (props.focused && request.slot === props.slotNumber && channel.value) {
+  if (props.focused && request.slot === props.slotNumber && (channel.value || props.clip)) {
     if (request.toggle) toggleZoom()
     else zoomed.value = tile.value
   }
@@ -267,7 +277,7 @@ watch([channel, zoom, () => props.background, () => preferences.value.auto_open_
 onBeforeUnmount(cancelFollow)
 function startFollow(event: PointerEvent) {
   cancelFollow()
-  if ((zoomed.value && !zoom.value) || !event.isTrusted || !event.isPrimary || event.button !== 0 || !channel.value || editing.value ||
+  if ((zoomed.value && !zoom.value) || !event.isTrusted || !event.isPrimary || event.button !== 0 || (!channel.value && !props.clip) || editing.value ||
       props.background || document.querySelector('.tile-menu')) return
   if (!(event.target instanceof Element) || event.target.closest('button, a, input, select, textarea, label, [contenteditable], .player-controls, .tile-menu, form, iframe')) return
   press = event
@@ -373,7 +383,15 @@ function submit() {
     @keydown.enter="($event.target as Element).closest('h2') && !zoomed && emit('select', 0)"
     @pointerdown.capture="startFollow" @pointermove="trackFollow" @pointercancel="cancelFollow" @click="follow" :aria-label="t('Slot {a}', { a: slotNumber + slotBase })">
     <Ban v-if="blocked" class="no-drop" :size="30" aria-hidden="true"/>
-    <form v-if="!patrol && !locked && (editing || !channel)" class="tile-bar" novalidate @submit.prevent="submit">
+    <div v-if="clip" class="tile-heading clip-heading">
+      <button class="tile-drag" type="button" :aria-label="t('Drag clip to another slot')" :title="t('Drag clip to another slot')" @pointerdown="drag"><Film :size="16" aria-hidden="true"/></button>
+      <h2 tabindex="0" :title="clip.preview?.title || clipChannel || t('Clip')">{{ clip.preview?.title || clipChannel || t('Clip') }}</h2>
+      <span v-if="clip.preview?.title && clipChannel" class="clip-heading-channel" :title="clipChannel">{{ clipChannel }}</span>
+
+      <button class="tile-action" type="button" :aria-label="t('Open in browser')" :title="t('Open in browser')" @click="openChatLinkInBrowser($event, clip.login, clip.url)"><ExternalLink :size="16" aria-hidden="true"/></button>
+      <button class="tile-action" type="button" :aria-label="t('Close clip')" :title="t('Close clip')" @click="emit('closeClip')"><X :size="16" aria-hidden="true"/></button>
+    </div>
+    <form v-else-if="!patrol && !locked && (editing || !channel)" class="tile-bar" novalidate @submit.prevent="submit">
       <input
         ref="input"
         v-model="draft"
@@ -428,8 +446,12 @@ function submit() {
       <button v-if="!patrol && !locked" type="button" @click="remove(true)"><Trash :size="16"/>{{ t('Close stream') }}</button>
     </div>
     <div ref="playerSpace" class="player-space">
-    <span v-if="linkPreview" class="channel-drop-label slot-drop-label">{{ channel ? t('Replace slot') : t('Add stream') }}</span>
-    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
+    <span v-if="linkPreview" class="channel-drop-label slot-drop-label">{{ channel || clip ? t('Replace slot') : t('Add stream') }}</span>
+    <ClipPlayer v-if="clip" :key="clipVersion" :slug="clip.slug" :duration="clip.preview?.duration" :initial-volume="audio.volume"
+      :muted-by-wall="!!clipMuted" :muted-by-selection="!!clipSoloMuted" @unmute="emit('clipUnmute')" :zoom="zoom" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys"
+      :can-enlarge-partially="canEnlargePartially" :larger="larger" @toggle-larger="toggleLarger"
+      @close="emit('closeClip')" @zoom="toggleZoom"/>
+    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-else-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
     <iframe
       v-else-if="channel && started === channel"
       ref="frame" @load="loaded"
@@ -441,7 +463,7 @@ function submit() {
       allow="autoplay; fullscreen"
       allowfullscreen
     ></iframe>
-    <div v-if="!channel || !playable" class="empty" :class="{ 'size-warning': channel }">
+    <div v-if="!clip && (!channel || !playable)" class="empty" :class="{ 'size-warning': channel }">
       <div v-if="!channel && patrol">{{ t('Empty slot') }}</div>
       <label v-else-if="!channel" class="link-paste">
         <textarea maxlength="0" autocomplete="off" spellcheck="false" @beforeinput.prevent></textarea>
@@ -461,3 +483,11 @@ function submit() {
     <div v-if="slotBadges && slotNumber > 0" class="slot-badge" aria-hidden="true">{{ slotNumber + slotBase }}</div>
   </section>
 </template>
+
+
+<style scoped>
+.clip-heading h2, .clip-heading-channel { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; }
+.clip-heading h2 { flex:1 1 auto; }
+.clip-heading-channel { color:var(--muted); flex:0 2 auto; }
+.clip-heading .tile-drag { display:grid; place-items:center; }
+</style>

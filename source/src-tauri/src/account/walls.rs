@@ -433,7 +433,9 @@ impl Bridge {
         let selection = match &request {
             super::AudioFocusRequest::Select(slot) => Some((*slot, "user")),
             super::AudioFocusRequest::Command(request) => Some((Some(request.command), "command")),
-            super::AudioFocusRequest::Move(_) | super::AudioFocusRequest::Patrol(_) => None,
+            super::AudioFocusRequest::Move(_)
+            | super::AudioFocusRequest::Patrol(_)
+            | super::AudioFocusRequest::Clip(_) => None,
         };
         if let Some((slot, source)) = selection {
             self.chat_diagnostics.log.fields(
@@ -443,23 +445,7 @@ impl Bridge {
                 json!({"wall":wall,"slot":slot,"source":source}),
             );
         }
-        let actions = self.registry(|registry| match request {
-            super::AudioFocusRequest::Select(slot) => registry.set_audio_focus(wall, slot),
-            super::AudioFocusRequest::Command(request) => {
-                registry.set_audio_focus(wall, Some(request.command))
-            }
-            super::AudioFocusRequest::Patrol(request) => {
-                registry.patrol_audio(wall, request.patrol)
-            }
-            super::AudioFocusRequest::Move(movement) => {
-                let actions = registry.move_audio_focus(wall, movement.from, wall, movement.to);
-                if actions.is_empty() {
-                    vec![Action::Script(wall, registry.audio_focus_script())]
-                } else {
-                    actions
-                }
-            }
-        });
+        let actions = self.registry(|registry| registry.audio_focus_request(wall, request));
         self.carry(actions);
     }
 
@@ -705,6 +691,17 @@ impl Bridge {
         );
     }
 
+    pub(super) fn shortcut_saved(&self, wall: u8, request: Option<u64>) {
+        if let Some(id) = request {
+            self.wall_script(
+                wall,
+                format!(
+                    "window.dispatchEvent(new CustomEvent('cw-shortcut-saved',{{detail:{id}}}));"
+                ),
+            );
+        }
+    }
+
     pub(super) fn save_wall(&self, wall: u8, save: Save) {
         let _write = self.wall_writes.lock().unwrap();
         if let super::WallChangeSource::Swap {
@@ -873,6 +870,9 @@ impl Bridge {
                 log.wall_settings(wall, origin, &before, &after);
             }
         }
+        if result.is_ok() {
+            self.shortcut_saved(wall, save.shortcut_request);
+        }
         match result {
             Ok(Some(audio)) => {
                 let detail =
@@ -882,10 +882,13 @@ impl Bridge {
                 ));
             }
             Ok(None) => self.reject_wall_audio(wall, save.audio_revision, &save.channel_audio),
-            Err(_) => self.wall_script(
-                wall,
-                "window.dispatchEvent(new Event('cw-save-error'))".into(),
-            ),
+            Err(_) => {
+                let request = serde_json::to_string(&save.shortcut_request).unwrap();
+                self.wall_script(
+                    wall,
+                    format!("window.dispatchEvent(new CustomEvent('cw-save-error',{{detail:{request}}}));"),
+                );
+            }
         }
     }
 
@@ -904,7 +907,7 @@ impl Bridge {
         match asked(source, page, key, body, accepts) {
             Asked::Refused => return false,
             Asked::Other => return self.chat_request(source, page, key, body, None, wall),
-            Asked::PlayerPatch(patch) => self.patch_player(patch, "wall_page"),
+            Asked::PlayerPatch(patch) => self.patch_player(patch, wall, "wall_page"),
             Asked::Pin(request) => {
                 let reply = request.apply(self.app.get_window(&crate::wall_window::label(wall)));
                 crate::wall_window::evaluate(wall, &reply);

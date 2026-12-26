@@ -30,11 +30,17 @@ pub(crate) fn valid_slug(slug: &str) -> bool {
 }
 
 pub(crate) fn clip_link(value: &str) -> bool {
-    let Ok(url) = Url::parse(value) else {
-        return false;
-    };
-    if url.port().is_some() {
-        return false;
+    clip_slug(value).is_some()
+}
+
+pub(crate) fn clip_slug(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
     }
     let parts: Vec<_> = url
         .path()
@@ -42,17 +48,27 @@ pub(crate) fn clip_link(value: &str) -> bool {
         .unwrap_or(url.path())
         .split('/')
         .collect();
-    match (url.host_str(), parts.as_slice()) {
-        (Some("clips.twitch.tv"), ["", slug]) => valid_slug(slug),
-        (Some("www.twitch.tv" | "m.twitch.tv" | "twitch.tv"), ["", channel, "clip", slug]) => {
-            (1..=25).contains(&channel.len())
+    let slug = match (url.host_str(), parts.as_slice()) {
+        (Some("clips.twitch.tv"), ["", "embed"]) => {
+            let mut clips = url.query_pairs().filter(|(key, _)| key == "clip");
+            let (_, slug) = clips.next()?;
+            if clips.next().is_some() {
+                return None;
+            }
+            slug.into_owned()
+        }
+        (Some("clips.twitch.tv"), ["", slug]) => (*slug).to_owned(),
+        (Some("www.twitch.tv" | "m.twitch.tv" | "twitch.tv"), ["", channel, "clip", slug])
+            if (1..=25).contains(&channel.len())
                 && channel
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                && valid_slug(slug)
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+        {
+            (*slug).to_owned()
         }
-        _ => false,
-    }
+        _ => return None,
+    };
+    valid_slug(&slug).then_some(slug)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

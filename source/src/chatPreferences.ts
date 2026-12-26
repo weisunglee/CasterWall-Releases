@@ -98,8 +98,8 @@ function requestPreferences() {
 window.addEventListener('cw-ready', requestPreferences)
 requestPreferences()
 
-export function savePreferences() {
-  window.casterLiveChat?.({ action: 'preferences', value: preferences.value })
+export function savePreferences(event?:Event | number) {
+  window.casterLiveChat?.({ action: 'preferences', value: preferences.value, shortcutRequest:typeof event === 'number' ? event : undefined })
 }
 
 function resolvedColor(field:'message'|'nickname', token:string) {

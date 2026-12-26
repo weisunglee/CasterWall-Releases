@@ -75,6 +75,12 @@ function flush() {
   schedule()
 }
 
+export function clipPreview(actor: string | undefined, slug: string | undefined) {
+  if (!actor || !slug) return
+  const clip = cache.get(actor + ':' + slug.toLowerCase())?.clip.value
+  if (clip) return {title:clip.title, channel:clip.broadcaster_name, duration:clip.duration}
+}
+
 export function watchClip(actor: string, login: string, slug: string) {
   const key = actor + ':' + slug.toLowerCase()
   let entry = cache.get(key)

@@ -7,11 +7,12 @@ import { X } from 'pulsoicon-vue/icons/x'
 import EditAction from './EditAction.vue'
 import { t } from './i18n'
 import { playerAvailable, playerPreferences, saveShortcutBindings } from './player'
-import { allowedChord, binding, chordFor, composingKey, fixedShortcutGroups, macShortcuts, sameChord, shortcutGroups, shortcutLabels, shortcutLegend, type Chord, type ShortcutAction, type Shortcuts } from './shortcuts'
+import { binding, chordFor, chordProblem, combinationUnavailable, composingKey, eventChordProblem, fixedShortcutGroups, heldModifiers, macShortcuts, sameChord, shortcutGroups, shortcutLabels, shortcutLegend, storedBinding, writeBinding, type Chord, type ChordProblem, type ShortcutAction } from './shortcuts'
 
 const actions = shortcutGroups.flatMap(group => [...group.actions])
 const recording = ref<ShortcutAction>()
 const problem = ref('')
+const held = ref('')
 const problemRow = ref<ShortcutAction>()
 const status = ref('')
 const confirm = ref(false)
@@ -19,7 +20,7 @@ const recordButton = new Map<ShortcutAction, HTMLButtonElement>()
 const resetAll = ref<HTMLButtonElement>()
 const cancelAll = ref<InstanceType<typeof EditAction>>()
 let composing = false
-const current = (action:ShortcutAction) => binding(playerPreferences.value.shortcuts,action)
+const current = (action:ShortcutAction) => storedBinding(playerPreferences.value.shortcuts,action)
 const keyLabel = (action:ShortcutAction) => {
   const chord = current(action)
   return chord ? shortcutLegend(chord) : t('Unassigned')
@@ -28,8 +29,19 @@ const actionLabel = (label:string, action:ShortcutAction) => t('{a} {b}', {a:lab
 const defaults = (action:ShortcutAction) => binding(undefined,action)
 const hasOverride = (action:ShortcutAction) => !sameChord(current(action),defaults(action))
 
+function problemLabel(chord:Chord, problem:ChordProblem) {
+  return t(problem.message,{a:shortcutLegend(chord),b:problem.action ? t(problem.action) : ''})
+}
+
+function savedProblem(action:ShortcutAction) {
+  const chord = current(action)
+  const reason = chord && chordProblem(action,chord)
+  return chord && reason ? problemLabel(chord,reason) : ''
+}
+
 function stop() {
   recording.value = undefined
+  held.value = ''
   problem.value = ''
   problemRow.value = undefined
   composing = false
@@ -51,28 +63,31 @@ function assign(action:ShortcutAction, chord:Chord | null, resetting = false) {
     if (resetting) recording.value = undefined
     return
   }
-  const bindings:Shortcuts['bindings'] = {...playerPreferences.value.shortcuts?.bindings}
-  if (sameChord(chord,defaults(action))) delete bindings[action]
-  else bindings[action] = chord
-  saveShortcutBindings(bindings)
+  saveShortcutBindings(writeBinding(playerPreferences.value.shortcuts?.bindings ?? {},action,chord))
   stop()
   status.value = t('Shortcut updated.')
   recordButton.get(action)?.focus()
 }
 
 function keys(event:KeyboardEvent, action:ShortcutAction) {
-  if (recording.value !== action || !event.isTrusted || composing || composingKey(event)) return
-  if (event.key === 'Tab') return stop()
+  if (recording.value !== action || !event.isTrusted || (event.key !== 'Dead' && (composing || composingKey(event)))) return
+  if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) return stop()
   event.preventDefault()
   event.stopPropagation()
   const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
   if (plain && event.key === 'Escape') return stop()
-  if (event.repeat || ['Shift','Control','Alt','Meta'].includes(event.key)) return
+  if (['Shift','Control','Alt','Meta','OS'].includes(event.key)) {
+    held.value = heldModifiers(event)
+    problem.value = ''
+    return
+  }
+  if (event.repeat || event.getModifierState('AltGraph')) return
   if (plain && ['Backspace','Delete'].includes(event.key)) return assign(action,null)
   const chord = chordFor(event)
-  if (!chord || !allowedChord(action,chord)) {
+  const reason = event.key === 'Dead' ? combinationUnavailable : chordProblem(action,chord) ?? eventChordProblem(chord,event)
+  if (reason) {
     problemRow.value = action
-    problem.value = t('This key combination is unavailable.')
+    problem.value = problemLabel(chord,reason)
     return
   }
   assign(action,chord)
@@ -128,15 +143,16 @@ onBeforeUnmount(() => {
             {{ t(shortcutLabels[action]) }}
             <p v-if="recording === action && !problem">{{ macShortcuts ? t('Delete clears · Esc cancels') : t('Backspace clears · Esc cancels') }}</p>
             <p v-if="problem && problemRow === action" class="shortcut-error" role="alert">{{ problem }}</p>
+            <p v-else-if="recording !== action && savedProblem(action)" class="shortcut-error">{{ savedProblem(action) }}</p>
           </div>
           <span :id="'shortcut-key-' + action" class="visually-hidden">{{ keyLabel(action) }}</span>
           <div class="shortcut-controls">
             <button :ref="el => el ? recordButton.set(action, el as HTMLButtonElement) : recordButton.delete(action)" type="button"
               class="shortcut-record" :class="{recording:recording === action}" :disabled="!playerAvailable"
               :aria-label="actionLabel(t('Record shortcut'),action)" :aria-describedby="'shortcut-key-' + action" :aria-pressed="recording === action"
-              @click="record(action)" @blur="recording === action && stop()" @keydown="keys($event,action)"
+              @click="record(action)" @blur="recording === action && stop()" @keydown="keys($event,action)" @keyup="recording === action && (held = heldModifiers($event))"
               @compositionstart="composing = true" @compositionend="composing = false">
-              <span v-if="recording === action">{{ t('Press a key…') }}</span>
+              <span v-if="recording === action">{{ held || t('Press a key…') }}</span>
               <kbd v-else-if="current(action)">{{ shortcutLegend(current(action)!) }}</kbd>
               <span v-else>{{ t('Unassigned') }}</span>
             </button>
@@ -178,7 +194,7 @@ onBeforeUnmount(() => {
 :is(.shortcut-settings,.shortcut-reset) button:not(.edit-action) { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:28px; padding:3px 6px; border:0; color:var(--muted); background:transparent; border-radius:6px; }
 :is(.shortcut-settings,.shortcut-reset) button:disabled { opacity:.45; }
 .shortcut-settings button.recording { color:var(--accent); outline:1px solid var(--accent); background:var(--settings-selected-surface); }
-.shortcut-settings kbd { display:inline-block; text-align:center; min-width:28px; padding:2px 7px; color:var(--text); font-size:13px; border-radius:6px; background:var(--settings-search-surface); border:1px solid var(--settings-search-border); }
+.shortcut-settings kbd { display:inline-block; text-align:center; white-space:nowrap; min-width:28px; padding:2px 7px; color:var(--text); font-size:13px; border-radius:6px; background:var(--settings-search-surface); border:1px solid var(--settings-search-border); }
 .shortcut-settings .shortcut-error { color:var(--danger); }
 .shortcut-reset-space { width:28px; }
 .shortcut-fixed { color:var(--muted); font-size:12px; }

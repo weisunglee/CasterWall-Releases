@@ -86,6 +86,9 @@ pub enum Request {
     Link {
         login: String,
         url: String,
+        #[serde(default)]
+        play_clip: bool,
+        preview: Option<ClipPreview>,
     },
     Twitch {
         login: String,
@@ -133,6 +136,23 @@ pub enum Request {
     Grant(commands::Grant),
     Upgrade {},
     Cancel,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct ClipPreview {
+    title: String,
+    channel: String,
+    duration: Option<f64>,
+}
+
+impl ClipPreview {
+    fn valid(&self) -> bool {
+        self.title.len() <= 1024
+            && self.channel.len() <= 128
+            && self
+                .duration
+                .is_none_or(|seconds| seconds > 0.0 && seconds.is_finite())
+    }
 }
 
 #[derive(Deserialize)]
@@ -185,7 +205,17 @@ impl Request {
                     && (1..=100).contains(&ids.len())
                     && ids.iter().all(|id| crate::twitch::clips::valid_slug(id))
             }
-            Self::Link { login, url } => crate::chat::valid_login(login) && valid_web_link(url),
+            Self::Link {
+                login,
+                url,
+                play_clip,
+                preview,
+            } => {
+                crate::chat::valid_login(login)
+                    && valid_web_link(url)
+                    && (!play_clip || crate::twitch::clips::clip_link(url))
+                    && preview.as_ref().is_none_or(ClipPreview::valid)
+            }
             Self::Draft {
                 actor,
                 login,
@@ -699,7 +729,7 @@ impl Chat {
                 state.archive.take()
             };
             if let Some((cache, _, _)) = archive {
-                cache.flush()
+                cache.flush_on_close()
             }
             if let Some(pool) = &self.pool {
                 pool.leave(login, &id);
