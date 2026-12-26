@@ -2,8 +2,10 @@ mod appearance;
 mod backup;
 mod chats;
 pub(crate) mod messages;
+pub(crate) mod panes;
 mod registry;
 mod script;
+mod shortcuts;
 mod star_reminder;
 mod walls;
 use crate::app_log::Level;
@@ -379,6 +381,7 @@ fn save_player(
 ) -> (PlayerPreferences, std::io::Result<()>) {
     let before = read_player(dir);
     star_reminder::preserve(&before, next);
+    next.shortcuts = before.shortcuts.clone();
     let result = crate::settings::write(&dir.join(crate::settings::PLAYER), next);
     (before, result)
 }
@@ -449,6 +452,12 @@ struct PlayerPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     appearance: Option<Appearance>,
+    #[serde(
+        default,
+        deserialize_with = "shortcuts::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    shortcuts: Option<shortcuts::Shortcuts>,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -487,6 +496,7 @@ impl Default for PlayerPreferences {
             live_sound: true,
             theme: Theme::default(),
             appearance: None,
+            shortcuts: None,
             other: Default::default(),
         }
     }
@@ -826,6 +836,33 @@ struct Player {
     key: String,
     #[serde(deserialize_with = "player_change")]
     player_preferences: PlayerPreferences,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerPatch {
+    key: String,
+    player_preferences: SelectionPatch,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+enum SelectionPatch {
+    #[serde(rename = "shortcuts")]
+    Shortcuts(Value),
+    #[serde(rename = "audio_follows_selection")]
+    Solo(bool),
+    #[serde(rename = "enlarge_selected_slot")]
+    Enlarge(bool),
+}
+
+impl PlayerPatch {
+    fn parse(body: &str, key: &str) -> Option<SelectionPatch> {
+        serde_json::from_str::<Self>(body)
+            .ok()
+            .filter(|request| request.key == key)
+            .map(|request| request.player_preferences)
+    }
 }
 
 fn player_change<'de, D: serde::Deserializer<'de>>(
@@ -1243,6 +1280,51 @@ impl Bridge {
         if !script.is_empty() {
             self.broadcast_chat(script);
         }
+    }
+
+    fn patch_player(&self, patch: SelectionPatch, origin: &'static str) {
+        let Some(dir) = self.writable_dir() else {
+            return;
+        };
+        let mut next = read_player(&dir);
+        let before = next.diagnostic_settings();
+        match patch {
+            SelectionPatch::Shortcuts(value) => {
+                let Some(shortcuts) = shortcuts::Shortcuts::parse(value) else {
+                    return;
+                };
+                next.shortcuts = Some(shortcuts);
+            }
+            SelectionPatch::Solo(enabled) => next.audio_follows_selection = enabled,
+            SelectionPatch::Enlarge(enabled) => next.enlarge_selected_slot = enabled,
+        }
+        let written = crate::settings::write(&dir.join(crate::settings::PLAYER), &next);
+        if written.is_err() {
+            next = read_player(&dir);
+        }
+        drop(dir);
+        if written.is_err() {
+            self.diagnostic("settings", "player_write_failed");
+            self.preferences_script("window.dispatchEvent(new Event('cw-settings-error'))".into());
+        }
+        if written.is_ok() {
+            self.chat_diagnostics.log.changes(
+                "player_settings",
+                origin,
+                before,
+                next.diagnostic_settings(),
+            );
+        }
+        self.publish_player(&next);
+    }
+
+    fn publish_player(&self, next: &PlayerPreferences) {
+        let prefs = serde_json::to_string(next).unwrap();
+        let script = format!(
+            "window.dispatchEvent(new CustomEvent('cw-player-preferences',{{detail:{prefs}}}))"
+        );
+        self.broadcast_chat(script.clone());
+        self.preferences_script(script);
     }
 
     fn broadcast_chat(&self, js: String) {
@@ -2559,6 +2641,10 @@ impl Bridge {
         }
 
         if name == Name::PlayerPreferences {
+            if let Some(patch) = PlayerPatch::parse(body, &self.key) {
+                self.patch_player(patch, origin);
+                return;
+            }
             if let Ok(mut player) = serde_json::from_str::<Player>(body) {
                 if player.key == self.key
                     && player
@@ -2598,10 +2684,7 @@ impl Bridge {
                             &self.chat_diagnostics.log,
                             origin,
                         );
-                        let prefs = serde_json::to_string(&player.player_preferences).unwrap();
-                        let script = format!("window.dispatchEvent(new CustomEvent('cw-player-preferences',{{detail:{prefs}}}))");
-                        self.broadcast_chat(script.clone());
-                        self.preferences_script(script);
+                        self.publish_player(&player.player_preferences);
                     }
                 }
                 return;
@@ -2645,6 +2728,12 @@ impl Bridge {
                 }
                 return;
             }
+        }
+        if name == Name::PaneWidths {
+            if let Some(widths) = panes::Request::parse(&self.key, body) {
+                self.save_pane_widths(MAIN, widths);
+            }
+            return;
         }
         if name == Name::RenameWall {
             if let Ok(request) = serde_json::from_str::<walls::RenameWall>(body) {
@@ -2833,6 +2922,7 @@ impl Bridge {
                 key: &self.key,
                 wall: &serde_json::to_string(&wall).unwrap(),
                 player: &player,
+                panes: self.pane_widths(MAIN),
             },
         );
         let revision = self.registry(|walls| walls.swap_revision(walls::MAIN));

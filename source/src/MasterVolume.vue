@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Volume2 } from 'pulsoicon-vue/icons/volume-2'
 import { VolumeX } from 'pulsoicon-vue/icons/volume-x'
-import { masterVolume } from './player'
+import { accessibleShortcut, shortcutTitle } from './shortcuts'
+import { masterVolume, wallBinding } from './player'
 import { zoomed } from './playback'
 import { t } from './i18n'
 
@@ -75,7 +76,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="control" class="master-volume" @pointerenter="show" @pointerleave="pointerLeave" @focusin="show" @focusout="blur">
-    <button ref="button" type="button" class="mute-layout" :disabled="disabled" :aria-pressed="muted" :title="action" :aria-label="action" @click="emit('toggle')">
+    <button ref="button" type="button" class="mute-layout" :disabled="disabled" :aria-pressed="muted" :title="shortcutTitle(action,wallBinding('mute'))" :aria-keyshortcuts="accessibleShortcut(wallBinding('mute'))" :aria-label="action" @click="emit('toggle')">
       <component :is="muted ? VolumeX : Volume2" :size="18" aria-hidden="true"/>
     </button>
     <div v-if="open" class="master-panel" :style="position">

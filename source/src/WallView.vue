@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { resizingPane, usePaneWidths } from './paneWidths'
+import WallToast from './WallToast.vue'
+import { accessibleShortcut, chordFor, composingKey, directions, sameChord, shortcutLabels, shortcutTitle, type ShortcutAction } from './shortcuts'
 import WallName from './WallName.vue'
 import { ArrowLeftRight } from 'pulsoicon-vue/icons/arrow-left-right'
 import { currentWallNumber, wallName } from './wallNames'
@@ -12,9 +15,9 @@ import { useChannelLinks } from './useChannelLinks'
 import { audioSelection, audioSlot, focusedAudioMuted, moveAudioFocus, patrolAudioWall, reportPatrolAudio, setAudioFocus, type AudioFocusSource } from './focusAudio'
 import StreamTile from './StreamTile.vue'
 import { largerSlotLayout } from './largerSlot'
-import { largerQualitySlot, slotBase, zoomed } from './playback'
-import { onceStatus } from './notifications'
-import { preferences } from './chatPreferences'
+import { largerQualitySlot, slotBase, zoomed, zoomRequest } from './playback'
+import { onceStatus, type Notice } from './notifications'
+import { chatPreferencesReady, preferences, savePreferences } from './chatPreferences'
 import ChatTabs from './ChatTabs.vue'
 import { useSharedChat } from './sharedChat'
 import GuestChat from './GuestChat.vue'
@@ -35,7 +38,7 @@ import { SkipForward } from 'pulsoicon-vue/icons/skip-forward'
 import { Play } from 'pulsoicon-vue/icons/play'
 import { Pause } from 'pulsoicon-vue/icons/pause'
 import { Square } from 'pulsoicon-vue/icons/square'
-import { masterMuted, masterVolume, playerAvailable, playerPreferences } from './player'
+import { masterMuted, masterVolume, playerAvailable, playerPreferences, toggleSelectionPreference, wallBinding } from './player'
 import { useWallCommands } from './wallCommands'
 import MasterVolume from './MasterVolume.vue'
 import { CircleStop } from 'pulsoicon-vue/icons/circle-stop'
@@ -315,6 +318,7 @@ watch(tabs, current => {
 }, { deep: 1 })
 const rosters = useSharedChat(() => tabs.value, () => visibleLogins.value)
 const chatHidden = ref(initial.chatHidden)
+function toggleChat() { chatHidden.value = !chatHidden.value }
 const chatToggleLabel = computed(() => chatHidden.value ? t('Show chat') : t('Hide chat'))
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 function closeChat() {
@@ -451,6 +455,7 @@ function clearLayout() {
 expanded.value = !initial.sidebarCollapsed
 const compact = ref(initial.toolbarCollapsed)
 const toolbar = useTemplateRef<HTMLElement>('toolbar')
+const vPaneResize = usePaneWidths(useTemplateRef<HTMLElement>('workspace'))
 const view = useTemplateRef<HTMLElement>('view')
 const toolbarShown = ref(false)
 const toolbarKeyboard = ref(false)
@@ -470,7 +475,7 @@ function revealToolbar() {
   toolbarOpening = false
   clearTimeout(toolbarTimer)
   toolbarTimer = undefined
-  if (compact.value && !zoomed.value && !document.fullscreenElement && !toolbarDrag.value) toolbarShown.value = true
+  if (compact.value && !zoomed.value && !document.fullscreenElement && !toolbarDrag.value && !resizingPane.value) toolbarShown.value = true
 }
 function hideToolbar() {
   if (!compact.value) return
@@ -487,8 +492,8 @@ function hideToolbar() {
   }, 350)
 }
 function trackToolbarEdge(event: PointerEvent) {
-  if (!compact.value || event.pointerType === 'touch' || event.buttons) return
-  const atEdge = !(event.target as Element).closest('.raid-invitations') && event.clientY < (view.value?.getBoundingClientRect().top ?? 0) + 6
+  if (!compact.value || resizingPane.value || event.pointerType === 'touch' || event.buttons) return
+  const atEdge = !(event.target as Element).closest('.raid-invitations, .pane-resize') && event.clientY < (view.value?.getBoundingClientRect().top ?? 0) + 6
   if (toolbarShown.value) {
     if (!atEdge && !toolbar.value?.contains(event.target as Node) && toolbarTimer === undefined) hideToolbar()
   } else if (!atEdge) cancelToolbarReveal()
@@ -508,10 +513,10 @@ function cancelToolbarReveal() {
   clearTimeout(toolbarTimer)
   toolbarTimer = undefined
 }
-function toggleToolbar(event: MouseEvent) {
+function toggleToolbar(event?: MouseEvent) {
   cancel()
   compact.value = !compact.value
-  if (compact.value && event.detail) (event.currentTarget as HTMLElement).blur()
+  if (compact.value && event?.detail) (event.currentTarget as HTMLElement).blur()
 }
 watch(compact, () => {
   toolbarShown.value = false
@@ -532,6 +537,7 @@ const toolbarDragEvents = new AbortController()
 onMounted(() => {
   const options = {capture:true, signal:toolbarDragEvents.signal}
   window.addEventListener('pointerdown', event => {
+    if (event.target instanceof Element && event.target.closest('.pane-resize')) return
     toolbarKeyboard.value = false
     if (toolbar.value?.contains(event.target as Node)) revealToolbar()
   }, options)
@@ -635,7 +641,10 @@ function selectStream(slot: number, userSelection = false) {
 }
 let navigatingFromBlank = false
 function navigationBlocked() {
-  return running.value || grabbing.value || drawerOpen?.value || document.fullscreenElement ||
+  return running.value || shortcutBlocked()
+}
+function shortcutBlocked() {
+  return grabbing.value || drawerOpen?.value || document.fullscreenElement ||
     document.querySelector('dialog[open], .tile-menu, [role=menu]')
 }
 function resumeNavigation(event: MouseEvent) {
@@ -646,15 +655,85 @@ function resumeNavigation(event: MouseEvent) {
   navigatingFromBlank = true
   wallElement.value?.focus({preventScroll:true})
 }
+const shortcutFeedback = ref<Notice>()
+let feedbackSequence = 0
+const composing = ref(false)
+const pendingFeedback = new Map<ShortcutAction, boolean>()
+function preferenceFeedback(event:Event) {
+  const fields = event.type === 'cw-player-preferences' ? [
+    ['solo','audio_follows_selection'], ['enlarge','enlarge_selected_slot'],
+  ] as const : [['follow','auto_open_chat']] as const
+  const detail = (event as CustomEvent<Record<string, unknown>>).detail
+  for (const [action,field] of fields) {
+    const enabled = pendingFeedback.get(action)
+    if (enabled === undefined) continue
+    pendingFeedback.delete(action)
+    if (detail?.[field] === enabled) sharedFeedback(action,enabled)
+  }
+}
+onMounted(() => {
+  window.addEventListener('cw-player-preferences', preferenceFeedback)
+  window.addEventListener('cw-chat-preferences', preferenceFeedback)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('cw-player-preferences', preferenceFeedback)
+  window.removeEventListener('cw-chat-preferences', preferenceFeedback)
+})
+function sharedFeedback(action:ShortcutAction, enabled:boolean) {
+  shortcutFeedback.value = {id:++feedbackSequence,time:Date.now(),count:1,unread:false,
+    text:t('{a} · {b}', {a:t(shortcutLabels[action]), b:enabled ? t('Enabled') : t('Disabled')})}
+}
+function wallAction(action:ShortcutAction) {
+  if (zoomed.value && action !== 'mute' && action !== 'zoom') return false
+  switch (action) {
+    case 'mute':
+      toggleWallMute()
+      return true
+    case 'zoom': {
+      const slot = focusedId.value === undefined ? 0 : positions.value[focusedId.value]
+      if (running.value || candidate.value || !slot || !slots.value[slot - 1]) return false
+      const tile = wallElement.value?.querySelector(`.tile[data-slot="${slot}"]`)
+      if (!tile || tile.matches('.editing')) return false
+      cancelFollows()
+      clearTimeout(enlargeClickTimer)
+      zoomRequest.value = {slot,toggle:true}
+      return true
+    }
+    case 'chat':
+      if (!chatLogin.value) return false
+      toggleChat()
+      return true
+    case 'toolbar':
+      toggleToolbar()
+      return true
+    case 'solo':
+    case 'enlarge': {
+      if (!playerAvailable.value || (action === 'enlarge' && running.value)) return false
+      const field = action === 'solo' ? 'audio_follows_selection' : 'enlarge_selected_slot'
+      pendingFeedback.set(action,!playerPreferences.value[field])
+      toggleSelectionPreference(field)
+      return true
+    }
+    case 'follow':
+      if (!chatPreferencesReady.value) return false
+      pendingFeedback.set(action,!preferences.value.auto_open_chat)
+      preferences.value.auto_open_chat = !preferences.value.auto_open_chat
+      savePreferences()
+      return true
+    default:
+      return false
+  }
+}
+const shortcutActions = Object.keys(shortcutLabels) as ShortcutAction[]
 function navigateWall(event: KeyboardEvent) {
-  const focused = focusedId.value
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-      !['Enter','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return
+  if (event.defaultPrevented || !event.isTrusted || composing.value || composingKey(event) || shortcutBlocked()) return
   const target = event.target
-  if (!(target instanceof HTMLElement) || target.isContentEditable ||
-      (target !== wallElement.value && !target.matches('.tile h2, .tile video')) || navigationBlocked()) return
+  if (!(target instanceof HTMLElement) || target !== document.activeElement || !wallElement.value?.contains(target) ||
+      (target !== wallElement.value && !target.matches('.tile h2, .tile video')) ||
+      event.composedPath().some(node => node instanceof HTMLElement && (node.isContentEditable ||
+        node.matches('input, textarea, select, button, a[href], [role="textbox"], [role="combobox"], [role="slider"], #chat-pane')))) return
   if (event.key === 'Enter' || event.key === 'Escape') {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || running.value) return
     const slot = candidate.value
     if (!slot) return
     event.preventDefault()
@@ -667,12 +746,23 @@ function navigateWall(event: KeyboardEvent) {
     }
     return
   }
+  const chord = chordFor(event)
+  if (!chord) return
+  const action = shortcutActions.find(action => sameChord(wallBinding(action),chord))
+  if (!action) return
+  if (!(action in directions)) {
+    if (!event.repeat && wallAction(action)) event.preventDefault()
+    return
+  }
+  if (running.value) return
+  const direction = directions[action as keyof typeof directions]
+  const focused = focusedId.value
   const originSlot = candidateNavigation.value ? candidate.value ?? (focused === undefined ? 0 : positions.value[focused])
     : (largerGrid.value ? Number(target.closest<HTMLElement>('.tile[data-slot]')?.dataset.slot) : 0) ||
     (focused === undefined ? 0 : positions.value[focused])
   if (!originSlot && (target !== wallElement.value || !navigatingFromBlank)) return
   const slot = !originSlot ? slots.value.slice(0,layout.value).findIndex(Boolean) + 1
-    : adjacentSlot(beforeZoom ?? tileRects(), slots.value, originSlot, event.key)
+    : adjacentSlot(beforeZoom ?? tileRects(), slots.value, originSlot, direction)
   if (!slot) return
   event.preventDefault()
   if (candidateNavigation.value) {
@@ -1574,16 +1664,18 @@ const canRenameWall = () => !!window.casterRenameWall
 </script>
 
 <template>
-<div class="workspace" @pointerdown.capture="!wallElement?.contains($event.target as Node) && clearCandidate()" @click="resumeNavigation" :class="{expanded:showSidebar, compact, dragging: grabbing, bare}">
+<div ref="workspace" class="workspace" @pointerdown.capture="!($event.target as Element).closest('.pane-resize') && !wallElement?.contains($event.target as Node) && clearCandidate()" @click="resumeNavigation" :class="{expanded:showSidebar, compact, dragging: grabbing, bare}">
   <div v-if="swapBusy" class="swap-busy" role="status"><ArrowLeftRight :size="16" aria-hidden="true"/>{{ t('Moving channels. Try your edit again.') }}</div>
   <slot name="sidebar" :session="session" :visibleLogins="visibleLogins" :guestChannels="guestChannels" :groupTarget="groupTarget" :grabbing="grabbing" :ghost="ghost" :cancel="cancel" :choose="choose" :addStreams="addStreams" :grab="grab" :nativeGrab="nativeGrab"/>
   <div ref="view" class="view" :class="{'toolbar-shown':toolbarShown, 'toolbar-keyboard':toolbarKeyboard, 'toolbar-drag':toolbarDrag || grabbing, 'toolbar-immersive':!!zoomed}"
     :style="{'--wall-toolbar-height':toolbarHeight + 'px'}" @pointermove="trackToolbarEdge" @pointerleave="leaveToolbarEdge">
   <PatrolDrawer ref="drawer" @closed="focusPatrol" v-model:groups="groups" v-model:seconds="seconds" :snapshot="snapshotPreset" :avatar="channelAvatar" :available="desktop" @start="startPatrol" @load="loadPreset"/>
   <button v-if="compact" type="button" class="layout-handle" :aria-label="t('Show layout bar')" @click="revealToolbar"></button>
+  <div v-if="showSidebar && !zoomed" v-pane-resize="'sidebar'" class="pane-resize sidebar-resize" role="separator" tabindex="0"
+    aria-orientation="vertical" aria-controls="channels" :aria-label="t('Resize channel sidebar')"/>
   <header ref="toolbar" class="wall-toolbar" @pointerenter="revealToolbar" @pointerleave="hideToolbar" @focusin="!toolbarKeyboard && hideToolbar()" @focusout="hideToolbar">
     <WallName :ready="ready && canRenameWall()"/>
-    <button type="button" class="sidebar-toggle compact-toggle" :aria-expanded="!compact" :title="compact ? t('Pin layout bar') : t('Hide layout bar')" :aria-label="compact ? t('Pin layout bar') : t('Hide layout bar')" @click="toggleToolbar">
+    <button type="button" class="sidebar-toggle compact-toggle" :aria-expanded="!compact" :title="shortcutTitle(compact ? t('Pin layout bar') : t('Hide layout bar'),wallBinding('toolbar'))" :aria-keyshortcuts="accessibleShortcut(wallBinding('toolbar'))" :aria-label="compact ? t('Pin layout bar') : t('Hide layout bar')" @click="toggleToolbar">
       <component :is="compact ? PanelTopOpen : PanelTopClose" :size="18" aria-hidden="true"/>
     </button>
     <div v-if="running" class="patrol-controls">
@@ -1606,7 +1698,7 @@ const canRenameWall = () => !!window.casterRenameWall
     <button v-if="!running" ref="patrolOpen" class="patrol-open" :aria-label="t('Patrol')" :title="t('Patrol')" :disabled="!ready" @click="drawer?.open()"><GalleryHorizontalEnd :size="18" aria-hidden="true"/></button>
     <slot name="open-wall"/>
     <button v-if="chatLogin" type="button" class="sidebar-toggle chat-toggle" aria-controls="chat-pane"
-      :aria-expanded="!chatHidden" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="chatHidden = !chatHidden"><PanelLeft/></button>
+      :aria-expanded="!chatHidden" :aria-label="chatToggleLabel" :title="shortcutTitle(chatToggleLabel,wallBinding('chat'))" :aria-keyshortcuts="accessibleShortcut(wallBinding('chat'))" @click="toggleChat"><PanelLeft/></button>
     <WindowPin/>
     <slot name="toolbar"/>
   </header>
@@ -1614,7 +1706,7 @@ const canRenameWall = () => !!window.casterRenameWall
     :docked="zoomChat" :raid-text="raidText" @dismiss="dismiss"/>
 
   <div class="wall-row" :class="{'zoom-chat':zoomChat}">
-  <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @pointerdown.capture="running && !playerPreferences.audio_follows_selection && touchPatrolAudio()" @keydown.capture="navigateWall" @focusout="clearCandidateOnFocusOut"
+  <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @pointerdown.capture="running && !playerPreferences.audio_follows_selection && touchPatrolAudio()" @keydown.capture="navigateWall" @compositionstart.capture="composing = true" @compositionend.capture="composing = false" @focusout="composing = false; clearCandidateOnFocusOut($event)"
     @paste="($event.target !== wallElement || !navigatingFromBlank) && pasteLink($event)" :class="['layout-' + displayLayout, {'larger-grid':largerGrid, dragging:linkTarget || linkBackground, 'wall-link-target':linkBackground && !allLocked && slots.includes('')}]" :style="{'--cols': largerGrid?.columns ?? cols, '--larger-rows': largerGrid?.rows}">
   <StreamTile v-for="{slot,id,login,audio:volume} in tiles" :key="id" :data-player-id="id" :manual="manual[slot-1] ?? ''"
     :focused="focusedId === id" @failed="failed => failed ? failedPlayers.set(id,login) : failedPlayers.delete(id)" @volume="patrol.setPatrolVolume(slot,$event)" :focus-mute="slotAudioMute(slot)" @toggle-focus-audio="toggleSlotAudio(slot,$event)" @select="selectTileSurface(slot, $event)"
@@ -1631,15 +1723,18 @@ const canRenameWall = () => !!window.casterRenameWall
     :class="{focused:running && slotAudioMute(slot) === false, candidate:slot && candidate === slot, 'link-target':slot && !locks.has(slot) && linkTarget === slot, 'drop-target':slot && !locks.has(slot) && !running && (ghost?.type === 'group' ? highlights.has(slot-1) : ghost?.type === 'tile' && target === slot-1), parked:!slot}"/>
   <span v-if="linkBackground" v-place-wall-drop="wallSize" class="channel-drop-label wall-drop-label" :class="{muted:allLocked || !slots.includes('')}">{{ allLocked ? t('All stream slots are locked.') : slots.includes('') ? t('Add as new slot') : t('All 64 slots are in use.') }}</span>
   <slot name="wall"/>
+  <WallToast v-if="shortcutFeedback" :key="shortcutFeedback.id" :item="shortcutFeedback" feedback @close="shortcutFeedback = undefined"/>
 </div>
 <p v-else-if="!supportedSource">{{ t('Open the viewing page from the CasterWall app.') }}</p>
 <span class="visually-hidden" role="status">{{ candidate && candidateLogin ? t('Slot {a}, {b}. Press Enter to select.', {a:candidate + slotBase,b:channelTitle(candidateLogin)}) : '' }}</span>
+  <div v-if="chatLogin && !chatHidden && (!zoomed || zoomChat)" v-pane-resize="'chat'" class="pane-resize chat-resize" role="separator" tabindex="0"
+    aria-orientation="vertical" aria-controls="chat-pane" :aria-label="t('Resize docked chat')"/>
   <aside v-if="chatLogin" id="chat-pane" class="chat-pane" :inert="chatHidden || (!!zoomed && !zoomChat)" aria-labelledby="chat-heading" @keydown.esc.stop="closeChat()">
     <ChatTabs v-model="chatLogin" @choose="focusChatStream" :tabs="tabs" :rosters="rosters" :unavailable="running || !ready" @add="addDockedChannel($event, false)" @reorder="tabs = $event" :title="channelTitle" :avatar="channelAvatar"/>
     <div class="chat-heading">
       <ChatChannelAvatar :name="channelTitle(chatLogin)" :avatar="channelAvatar(chatLogin)" :present="visibleLogins.includes(chatLogin)" :patrol="running" :unavailable="!ready" @add="addDockedChannel(chatLogin)"/>
       <div class="chat-title"><h2 id="chat-heading" tabindex="0" :title="channelTitle(chatLogin)">{{ channelTitle(chatLogin) }}</h2><span aria-hidden="true">{{ channelTitle(chatLogin) }}</span></div>
-      <button v-if="zoomChat" type="button" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="chatHidden = true"><PanelLeft/></button>
+      <button v-if="zoomChat" type="button" :aria-label="chatToggleLabel" :title="chatToggleLabel" @click="toggleChat"><PanelLeft/></button>
       <button type="button" :aria-label="t('Pop out chat')" :title="t('Pop out chat')" @click="externalChat()"><MessageSquareShare :size="18" aria-hidden="true"/></button>
       <button ref="closeButton" :disabled="popoutTimers.has(chatLogin)" type="button" :aria-label="t('Close chat')" :title="t('Close chat')" @click="closeChat()"><X :size="18" aria-hidden="true"/></button></div>
     <p v-if="popoutError" class="popout-status" role="status">{{ popoutError }}</p>

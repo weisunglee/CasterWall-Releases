@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 pub mod color_panel;
 mod placement;
+pub(crate) mod size;
 
 use crate::account::Bridge;
 use std::{cell::RefCell, sync::Mutex};
@@ -99,6 +100,7 @@ pub fn flush_before_close(app: &AppHandle, closing_main: bool) -> bool {
 }
 
 pub fn destroyed() {
+    size::close();
     flush_color();
     #[cfg(target_os = "macos")]
     color_panel::close();
@@ -119,6 +121,21 @@ pub fn resize(size: tauri::PhysicalSize<u32>) {
             view.resize(size)
         }
     });
+}
+
+pub fn geometry_changed(app: &AppHandle, resized: bool, scale_changed: bool) {
+    if let Some(window) = app.get_window("settings") {
+        size::changed(
+            window,
+            resized,
+            scale_changed,
+            KEY.with_borrow(Clone::clone),
+        );
+    }
+}
+
+pub fn flush_size() {
+    size::flush();
 }
 
 pub fn send(app: &AppHandle, page: &str, script: String) {
@@ -143,11 +160,12 @@ pub fn failed(app: &AppHandle, bridge: &Bridge) {
 }
 
 pub fn present(window: &tauri::Window, first: bool) -> tauri::Result<()> {
-    placement::place(window, first)?;
+    placement::place(window, first, first.then(size::saved).flatten())?;
     if window.is_minimized()? {
         window.unminimize()?;
     }
     window.show()?;
+    size::presented(window);
     let _ = window.set_focus();
     Ok(())
 }
@@ -171,8 +189,8 @@ pub fn open(app: &AppHandle, bridge: &Bridge, page: &str, about: bool) -> Result
     let init = script(&page, &key, about);
     let window = tauri::window::WindowBuilder::new(app, "settings")
         .title(crate::locale::tr("CasterWall · Settings"))
-        .inner_size(760., 560.)
-        .min_inner_size(560., 380.)
+        .inner_size(size::DEFAULT_SIZE.0, size::DEFAULT_SIZE.1)
+        .min_inner_size(size::MINIMUM.0, size::MINIMUM.1)
         .visible(false)
         .build()
         .map_err(|_| "window")?;
@@ -183,6 +201,7 @@ pub fn open(app: &AppHandle, bridge: &Bridge, page: &str, about: bool) -> Result
         serde_json::json!({"kind":"settings","scale":window.scale_factor().ok()}),
     );
     KEY.with_borrow_mut(|current| *current = key.clone());
+    size::open(bridge.default_dir());
     #[cfg(windows)]
     crate::chat_controller::start(&window, bridge, None, &page, &key, &init)
         .map_err(|_| "controller")?;

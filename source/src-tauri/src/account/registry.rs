@@ -656,8 +656,10 @@ pub(super) enum Asked {
     Save(Save),
     RejectedAudioSave(Save),
     RenameWall(String),
+    PaneWidths(super::panes::Widths),
     MoveSlot(SlotMove),
     ConfirmGrow(ConfirmGrow),
+    PlayerPatch(super::SelectionPatch),
     Other,
 }
 
@@ -729,6 +731,7 @@ pub(super) fn asked(
             .ok()
             .filter(|update| update.key == key && update.playback.valid())
             .map(|update| Asked::Playing(update.playback)),
+        Name::PaneWidths => super::panes::Request::parse(key, body).map(Asked::PaneWidths),
         Name::RenameWall => serde_json::from_str::<RenameWall>(body)
             .ok()
             .filter(|request| request.key == key)
@@ -752,9 +755,11 @@ pub(super) fn asked(
         | Name::ChatPreferences
         | Name::RecentEmotes
         | Name::LiveChat => Some(Asked::Other),
+        Name::PlayerPreferences => super::PlayerPatch::parse(body, key)
+            .filter(|patch| !matches!(patch, super::SelectionPatch::Shortcuts(_)))
+            .map(Asked::PlayerPatch),
         Name::ChannelSearch
         | Name::ChannelGroups
-        | Name::PlayerPreferences
         | Name::Send
         | Name::Archive
         | Name::ColorPanel

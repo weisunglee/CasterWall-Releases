@@ -305,15 +305,31 @@ fn main() {
             event: tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_),
             ..
         } if wall_window::number(&label).is_some() => wall_window::moved(app, &label),
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(size),
+            ..
+        } if label == "settings" => {
+            #[cfg(windows)]
+            preferences_window::resize(size);
+            #[cfg(not(windows))]
+            let _ = size;
+            preferences_window::geometry_changed(app, true, false);
+        }
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: event @ (tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. }),
+            ..
+        } if label == "settings" => preferences_window::geometry_changed(
+            app, false, matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }),
+        ),
         #[cfg(windows)]
         tauri::RunEvent::WindowEvent {
             label,
             event: tauri::WindowEvent::Resized(size),
             ..
         } => {
-            if label == "settings" {
-                preferences_window::resize(size)
-            } else if label.starts_with("chat-") {
+            if label.starts_with("chat-") {
                 chat::resize(&label, size)
             }
         }
@@ -363,7 +379,10 @@ fn main() {
                 chat::destroyed(&label);
             }
         }
-        tauri::RunEvent::ExitRequested { .. } => wall_window::shutdown(app),
+        tauri::RunEvent::ExitRequested { .. } => {
+            preferences_window::flush_size();
+            wall_window::shutdown(app);
+        }
         tauri::RunEvent::Exit => {
             let (finished, cleanup) = std::sync::mpsc::channel();
             let account_cleanup = tauri::async_runtime::spawn(async move {
@@ -383,6 +402,7 @@ fn main() {
                 }
             }
             preferences_window::flush_color();
+            preferences_window::flush_size();
             wall_window::shutdown(app);
             whispers::flush_all();
             runtime::flush_logs();

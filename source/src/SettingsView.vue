@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ShortcutsSettings from './ShortcutsSettings.vue'
+import { fixedShortcutGroups, shortcutLabels } from './shortcuts'
+import { Keyboard } from 'pulsoicon-vue/icons/keyboard'
 import EditAction from './EditAction.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { themes } from './themes'
@@ -25,13 +28,14 @@ import { chatPreferencesReady, preferences, savePreferences } from './chatPrefer
 import AppearanceSettings from './AppearanceSettings.vue'
 import PluginManager from './PluginManager.vue'
 import { playerAvailable, playerPreferences, savePlayerPreferences } from './player'
-import { locale, msg, t } from './i18n'
+import { catalogs, locale, msg, t } from './i18n'
 
 useStarReminder('settings')
 const version = __APP_VERSION__
 const followKeywords = msg('follow selected slot in chat open chat automatically click slot select slot')
 const general = { title:msg('General'), icon:Monitor, keywords:msg('language followed raid auto follow ask before following do not follow refresh channels live notifications notification sound player experimental built-in player small slots official embed quality') }
 const appearance = { title:msg('Appearance'), icon:Palette, keywords:msg('chat name color message color colors single color font typeface sans serif size preview show timestamps in chat') }
+const shortcuts = { title:msg('Keyboard shortcuts'), icon:Keyboard, keywords:msg('keyboard shortcuts hotkeys') }
 const history = { title:msg('Chat history'), icon:CalendarClock, keywords:msg('enable chat history disable clear history chat messages cache capacity MB date author keyword archive') }
 const dataFolder = { title:msg('Data folder'), icon:Folder, keywords:msg('storage choose location move folder clear cache settings backup and restore export import ZIP') }
 const extensions = { title:msg('Plugins'), icon:Puzzle, keywords:msg('plugin add remove enable disable permissions restart plugin log privacy cwplugin') }
@@ -41,7 +45,7 @@ const clearPrompt = computed(() => t('{a} {b}', {
   a: t('Delete local settings, chat history, whispers, exclusion rules and cached fonts for all accounts?'),
   b: t('This cannot be undone.'),
 }))
-const sections = [general, appearance, history, dataFolder, extensions, diagnostics, aboutSection]
+const sections = [general, appearance, shortcuts, history, dataFolder, extensions, diagnostics, aboutSection]
 const query = ref('')
 const input = ref<HTMLInputElement>()
 const content = ref<HTMLElement>()
@@ -72,7 +76,12 @@ const matchesFollow = computed(() => !!term.value && matches(followKeywords, msg
 const matchesVolume = computed(() => !!term.value && matches(msg('Remember volume per:'), msg('Slot'), msg('Channel')))
 const matchesTheme = computed(() => matches(msg('Color theme'), msg('Colors'), msg('System'), msg('Interface font'), msg('Custom {a}'), ...themes.map(theme => theme.label)))
 const searchChat = computed(() => !!term.value && !matchesTheme.value && matches(appearance.keywords, msg('Chat font'),msg('Message color'),msg('Single name color'),msg('Twitch name colors'),msg('Highlighted messages'),msg('Messages that mention you'),msg('Show timestamps in chat')))
+const matchesShortcuts = () => {
+  const labels = [shortcuts.title, shortcuts.keywords, ...Object.values(shortcutLabels), ...fixedShortcutGroups.flatMap(([title,rows]) => [title,...rows.map(([label]) => label)])]
+  return matches(...labels, ...labels.map(label => catalogs['zh-TW']?.[label] ?? label))
+}
 const results = computed(() => sections.filter(item => matches(item.title, item.keywords)
+  || (item === shortcuts && matchesShortcuts())
   || (item === appearance && (matchesTheme.value || searchChat.value))
   || (item === general && (matchesFollow.value || matchesVolume.value || matches(msg('Display language'))))))
 const active = computed(() => home.value ? undefined : results.value.find(item => item.title === selected.value) ?? results.value[0])
@@ -188,6 +197,7 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
       </nav>
     </aside>
     <section ref="content" class="options">
+      <div class="settings-heading" :class="{'with-actions':active === shortcuts}">
       <h1 ref="heading" tabindex="-1">
         <template v-if="home">{{ t('Settings') }}</template>
         <template v-else>
@@ -201,12 +211,15 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
           <template v-else>{{ t(active?.title ?? msg('Search results')) }}</template>
         </template>
       </h1>
+      <div v-if="active === shortcuts" id="shortcut-heading-actions"></div>
+      </div>
       <div v-if="home" class="settings-home">
         <button v-for="item in sections" :key="item.title" @click="navigate(item.title)">
           <component :is="item.icon" :size="18" aria-hidden="true"/>{{ t(item.title) }}
         </button>
       </div>
       <p v-else-if="!active">{{ t('No matching settings. Try other keywords.') }}</p>
+      <ShortcutsSettings v-if="active === shortcuts"/>
       <div v-show="active === general">
         <h2>{{ t('Language') }}</h2>
         <div class="group">
@@ -346,6 +359,7 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
 .preferences button:enabled:hover { background:var(--control-hover); }
 .preferences nav button[aria-current] { background:var(--settings-selected-surface); color:var(--accent); }
 .preferences .options { overflow:auto; padding:20px clamp(20px,4vw,48px); }
+.preferences .settings-heading.with-actions { display:flex; justify-content:space-between; align-items:start; gap:8px; }
 .preferences h1 { font-size:17px; margin-bottom:26px; overflow-wrap:anywhere; outline:none; }
 .preferences .options h1 button { font:inherit; color:var(--muted); background:none; padding:0; border:0; }
 .preferences .options h1 button:hover { color:var(--accent); text-decoration:underline; }

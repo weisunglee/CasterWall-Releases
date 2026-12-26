@@ -29,6 +29,7 @@ pub(crate) enum Name {
     Raid,
     Send,
     RenameWall,
+    PaneWidths,
     MoveSlot,
     ConfirmGrow,
     AudioFocus,
@@ -70,7 +71,7 @@ const EVERY_CHAT: &[(Window, usize)] = &[
     (Window::GuestChat, CHAT),
 ];
 
-pub(crate) const MESSAGES: [Message; 29] = [
+pub(crate) const MESSAGES: [Message; 30] = [
     Message {
         name: Name::Guest,
         required: &["nonce", "guest"],
@@ -150,7 +151,11 @@ pub(crate) const MESSAGES: [Message; 29] = [
         name: Name::PlayerPreferences,
         required: &["player_preferences"],
         optional: &[],
-        from: &[(Window::Main, 4 * KB), (Window::Settings, SETTINGS)],
+        from: &[
+            (Window::Main, 4 * KB),
+            (Window::Wall, 256),
+            (Window::Settings, SETTINGS),
+        ],
         only: &[],
     },
     Message {
@@ -193,6 +198,13 @@ pub(crate) const MESSAGES: [Message; 29] = [
         required: &["rename_wall"],
         optional: &[],
         from: &[(Window::Main, KB), (Window::Wall, KB)],
+        only: &[],
+    },
+    Message {
+        name: Name::PaneWidths,
+        required: &["pane_widths"],
+        optional: &[],
+        from: &[(Window::Main, 256), (Window::Wall, 256)],
         only: &[],
     },
     Message {

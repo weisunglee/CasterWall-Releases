@@ -305,7 +305,7 @@ watch(() => props.active, active => { if (active) list() })
             <td><bdi>{{ entry.author || t('Not provided') }}</bdi></td>
             <td class="plugin-version">{{ entry.version }}</td>
             <td>
-              <span class="plugin-state" :data-state="entry.state">{{ t(states[entry.state]) }}</span>
+              <span class="plugin-state" :data-state="entry.state">{{ t(states[entry.state]) }}</span>{{ ' ' }}
               <small v-if="entry.downloadError" class="plugin-error" role="alert">{{ entry.downloadError }}</small>
               <small v-else-if="entry.progress" class="plugin-runtime-status" role="status">{{ entry.progress }}</small>
               <small v-else-if="entry.state === 'running' && entry.status" class="plugin-runtime-status" role="status"><Activity :size="14" aria-hidden="true"/>{{ entry.status }}</small>
@@ -425,6 +425,11 @@ watch(() => props.active, active => { if (active) list() })
   .preferences .plugin-table :is(th,td):nth-child(3) { width:14%; }
   .preferences .plugin-table :is(th,td):nth-child(5) { width:60px; }
   .preferences .plugin-table :is(th,td):last-child { width:122px; }
+}
+@media (min-width:1000px) {
+  .preferences .plugin-table { table-layout:auto; }
+  .preferences .plugin-table :is(th,td):is(:first-child,:nth-child(3)) { width:auto; }
+  .preferences .plugin-table .plugin-runtime-status { display:inline-flex; vertical-align:middle; }
 }
 .preferences .plugin-table :is(th,td):nth-last-child(-n+2) { text-align:center; }
 .preferences .plugin-table th.plugin-actions-heading { text-align:start; }

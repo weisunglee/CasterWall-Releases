@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resizingPane } from './paneWidths'
 import { t } from './i18n'
 import { wallWatchdog } from './wallWatchdog'
 import type { TileAudio } from './wall'
@@ -20,7 +21,7 @@ import Hls, { FetchLoader, type ErrorData, type HlsConfig, type LoaderCallbacks,
 import { masterMuted, masterVolume, switchingWall, playbackPath, playerPreferences } from './player'
 import { announcesBreak, createLivePace, CROWDED_FLOOR, dateAt, DWELL, finishedEnd, GRACE, lingerTarget, LINGER_LIMIT, lingerPool, listsAhead, liveTarget, loadStep, MAX_BEHIND, PACED_STREAMS, pauseAllowance, RESUME_BUFFER, SELECTED_FLOOR, SETTLE, strained, UNSELECTED_FLOOR } from './livePace'
 
-const props = defineProps<{ slotNumber:number; focused:boolean; zoomLabel:string; startPaused:boolean; patrol:boolean; background:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; login: string; zoom: boolean }>()
+const props = defineProps<{ slotNumber:number; focused:boolean; zoomLabel:string; zoomTitle:string; zoomKeys?:string; startPaused:boolean; patrol:boolean; background:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; login: string; zoom: boolean }>()
 const emit = defineEmits<{ zoom: []; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean] }>()
 type Status = 'queued' | 'paused' | 'loading' | 'playing' | 'offline' | 'error' | 'subscriberOnly'
 const mediaKey = ref(0)
@@ -368,6 +369,7 @@ async function play() {
 }
 
 function cap(initial = false) {
+  if (resizingPane.value && !initial) return
   const element = video.value
   if (!element || !hls?.levels.length || level.value !== -1) return
   if (props.background) {
@@ -390,6 +392,7 @@ function cap(initial = false) {
 }
 
 function resize() {
+  if (resizingPane.value) return
   clearTimeout(resizeTimer)
   resizeTimer = setTimeout(() => { resizeTimer = undefined; cap() }, 700)
 }
@@ -709,6 +712,7 @@ function toLive() {
 onMounted(() => {
   countStream(true)
   observer = new ResizeObserver(() => {
+    if (resizingPane.value) return
     if (largerSlot.value && !zoomed.value) qualityGeometry.value++
     else resize()
   })
@@ -717,6 +721,7 @@ onMounted(() => {
   reset()
 })
 watch([streams, zoomed, largerSlot, () => props.audio], resize)
+watch(resizingPane, active => { if (!active) resize() })
 watch(qualityGeometry, () => {
   if (largerSlot.value && !zoomed.value) resize()
 }, { flush: 'post' })
@@ -774,7 +779,7 @@ watch(() => props.login, () => { source = undefined; failure = ''; restarts = -1
       <button type="button" class="live-edge" :title="t('Jump to live')" @click="toLive">{{ t('LIVE') }}</button>
       <QualityMenu v-if="levels.length" :levels="levels" :level="level" :disabled="focused || patrol"
         :title="focused && level >= 0 ? t('Highest quality') : t('Quality')" @choose="setLevel"/>
-      <button type="button" :disabled="!focused" :title="zoomLabel" :aria-label="zoomLabel" @click="$emit('zoom')"><Shrink v-if="zoom" :size="16"/><Expand v-else :size="16"/></button>
+      <button type="button" :disabled="!focused" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" :aria-label="zoomLabel" @click="$emit('zoom')"><Shrink v-if="zoom" :size="16"/><Expand v-else :size="16"/></button>
     </div>
   </div>
 </template>

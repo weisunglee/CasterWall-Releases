@@ -82,7 +82,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.notification-bell { flex:none; width:32px; height:32px; padding:0; display:grid; place-items:center; background:var(--background); color:var(--muted); border-color:transparent; }
+.notification-bell { position:relative; flex:none; width:32px; height:32px; padding:0; display:grid; place-items:center; background:var(--background); color:var(--muted); border-color:transparent; }
 .notification-bell[aria-expanded=true],.notification-bell:hover { color:var(--accent); background:var(--utility-active-surface); }
 i { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); }
 .notification-bell i { position:absolute; right:4px; top:4px; box-shadow:0 0 0 2px var(--background); }

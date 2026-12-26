@@ -25,7 +25,7 @@ export function enqueue(start: () => void) {
 }
 
 export const zoomed = ref<HTMLElement>()
-export const zoomRequest = ref<{ slot: number }>()
+export const zoomRequest = ref<{ slot: number; toggle?:boolean }>()
 export const slotBadges = ref(false)
 export const slotBase = ref(0)
 globalThis.window?.addEventListener('cw-slot-base', event => {

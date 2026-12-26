@@ -53,14 +53,33 @@ export function useChatScroll() {
     else element.scrollTop = 0
   }
 
+  let beforeResize: ScrollAnchor | null
+  let resizeDrag: object | undefined
+  function captureResize(event: Event) {
+    const drag = (event as CustomEvent<object | undefined>).detail
+    if (!drag || drag !== resizeDrag) beforeResize = readAnchor()
+    resizeDrag = drag
+  }
+  function preserveResize() {
+    if (log.value?.clientHeight) restoreAnchor(beforeResize)
+  }
+
   const observer = new ResizeObserver(() => {
     if (following.value && log.value && shouldFollow(log.value)) jumpToLatest()
   })
   onMounted(() => {
-    if (log.value) observer.observe(log.value)
+    if (log.value) {
+      observer.observe(log.value)
+      log.value.addEventListener('cw-pane-before-resize', captureResize)
+      log.value.addEventListener('cw-pane-after-resize', preserveResize)
+    }
     if (rows.value) observer.observe(rows.value)
   })
-  onBeforeUnmount(() => observer.disconnect())
+  onBeforeUnmount(() => {
+    observer.disconnect()
+    log.value?.removeEventListener('cw-pane-before-resize', captureResize)
+    log.value?.removeEventListener('cw-pane-after-resize', preserveResize)
+  })
 
   return { log, rows, following, updateFollowing, readAnchor, restoreAnchor, jumpToLatest }
 }

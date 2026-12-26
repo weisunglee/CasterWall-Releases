@@ -1,4 +1,5 @@
-use tauri::{Manager, Window};
+use super::size::{MINIMUM, Size};
+use tauri::{Manager, Monitor, PhysicalSize, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Frame {
@@ -35,15 +36,20 @@ impl Frame {
     }
 }
 
-pub(super) fn place(settings: &Window, first: bool) -> tauri::Result<()> {
+pub(super) fn place(settings: &Window, first: bool, saved: Option<Size>) -> tauri::Result<()> {
     if let Some(main) = settings.app_handle().get_window("main") {
-        position(settings, &main, first)?;
+        position(settings, &main, first, saved)?;
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn position(settings: &Window, main: &Window, first: bool) -> tauri::Result<()> {
+fn position(
+    settings: &Window,
+    main: &Window,
+    first: bool,
+    saved: Option<Size>,
+) -> tauri::Result<()> {
     use objc2_app_kit::{NSScreen, NSWindow};
     use objc2_foundation::{MainThreadMarker, NSRect};
 
@@ -73,15 +79,29 @@ fn position(settings: &Window, main: &Window, first: bool) -> tauri::Result<()> 
     let mut minimum = settings
         .frameRectForContentRect(NSRect::new(
             Default::default(),
-            objc2_foundation::NSSize::new(560., 380.),
+            objc2_foundation::NSSize::new(MINIMUM.0, MINIMUM.1),
         ))
         .size;
     minimum.width = minimum.width.min(area.width);
     minimum.height = minimum.height.min(area.height);
     settings.setMinSize(minimum);
+    let desired = saved
+        .map(|size| {
+            let size = size.fit(Size {
+                width: area.width,
+                height: area.height,
+            });
+            settings
+                .frameRectForContentRect(NSRect::new(
+                    Default::default(),
+                    objc2_foundation::NSSize::new(size.width, size.height),
+                ))
+                .size
+        })
+        .unwrap_or(frame.size);
     let target = Frame {
-        width: current.width.max(minimum.width),
-        height: current.height.max(minimum.height),
+        width: desired.width.max(minimum.width),
+        height: desired.height.max(minimum.height),
         ..current
     }
     .centered(points(main.frame()), area, 1.);
@@ -91,6 +111,23 @@ fn position(settings: &Window, main: &Window, first: bool) -> tauri::Result<()> 
     frame.size.height = target.height;
     settings.setFrame_display(frame, true);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn work_size(window: &Window, monitor: &Monitor) -> Option<PhysicalSize<u32>> {
+    use objc2_app_kit::{NSScreen, NSWindow};
+    use objc2_foundation::MainThreadMarker;
+
+    let mtm = MainThreadMarker::new()?;
+    let window = unsafe { &*window.ns_window().ok()?.cast::<NSWindow>() };
+    let screen = window.screen().or_else(|| NSScreen::mainScreen(mtm))?;
+    let work = screen.visibleFrame().size;
+    Some(tauri::LogicalSize::new(work.width, work.height).to_physical(monitor.scale_factor()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn work_size(_: &Window, monitor: &Monitor) -> Option<PhysicalSize<u32>> {
+    Some(monitor.work_area().size)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -106,8 +143,13 @@ fn physical(window: &Window) -> tauri::Result<Frame> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn position(settings: &Window, main: &Window, first: bool) -> tauri::Result<()> {
-    use tauri::{PhysicalPosition, PhysicalSize};
+fn position(
+    settings: &Window,
+    main: &Window,
+    first: bool,
+    saved: Option<Size>,
+) -> tauri::Result<()> {
+    use tauri::PhysicalPosition;
 
     let Some(screen) = main.current_monitor()?.or(main.primary_monitor()?) else {
         return Ok(());
@@ -155,15 +197,24 @@ fn position(settings: &Window, main: &Window, first: bool) -> tauri::Result<()> 
     let inner = settings.inner_size()?;
     let max_width = (area.width - outer.width + f64::from(inner.width)).max(1.) as u32;
     let max_height = (area.height - outer.height + f64::from(inner.height)).max(1.) as u32;
-    settings.set_min_size(Some(tauri::LogicalSize::new(
-        560_f64.min(max_width as f64 / scale),
-        380_f64.min(max_height as f64 / scale),
-    )))?;
-    if inner.width > max_width || inner.height > max_height {
-        settings.set_size(PhysicalSize::new(
-            inner.width.min(max_width),
-            inner.height.min(max_height),
-        ))?;
+    let maximum = Size {
+        width: f64::from(max_width) / scale,
+        height: f64::from(max_height) / scale,
+    };
+    let minimum = Size {
+        width: MINIMUM.0,
+        height: MINIMUM.1,
+    }
+    .fit(maximum);
+    settings.set_min_size(Some(tauri::LogicalSize::new(minimum.width, minimum.height)))?;
+    let target = if let Some(size) = saved {
+        let fitted = size.fit(maximum);
+        tauri::LogicalSize::new(fitted.width, fitted.height).to_physical(scale)
+    } else {
+        PhysicalSize::new(inner.width.min(max_width), inner.height.min(max_height))
+    };
+    if target != inner {
+        settings.set_size(target)?;
     }
     move_to(physical(settings)?.centered(main, area, 1.))
 }

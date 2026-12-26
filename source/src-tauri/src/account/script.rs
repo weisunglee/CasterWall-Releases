@@ -9,6 +9,7 @@ pub(super) enum Kind<'a> {
 pub(super) struct Load<'a> {
     pub(super) key: &'a str,
     pub(super) wall: &'a str,
+    pub(super) panes: super::panes::Widths,
     pub(super) player: &'a Value,
 }
 
@@ -30,7 +31,7 @@ enum Part {
     Account,
 }
 
-const PARTS: [Part; 23] = [
+const PARTS: [Part; 24] = [
     Part::Pin,
     Part::Sources,
     Part::Post(
@@ -92,6 +93,12 @@ const PARTS: [Part; 23] = [
         "casterRenameWall",
         "(rename_wall)",
         "rename_wall",
+        From::Both,
+    ),
+    Part::Post(
+        "casterSavePaneWidths",
+        "(pane_widths)",
+        "pane_widths",
         From::Both,
     ),
     Part::Post("casterMoveSlot", "(move_slot)", "move_slot", From::Both),
@@ -158,7 +165,10 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
                     post(key, "player_preferences:preferences")
                 )
             } else {
-                "()=>{}".to_owned()
+                format!(
+                    "preferences=>{{if (Object.keys(preferences).length === 1 && ['audio_follows_selection','enlarge_selected_slot'].some(field=>typeof preferences[field] === 'boolean')) {}}}",
+                    post(key, "player_preferences:preferences")
+                )
             };
             define(
                 "casterPlayer",
@@ -166,6 +176,7 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
             )
         }
         Part::Saved => {
+            let panes = serde_json::to_string(&load.panes).unwrap();
             let initial = serde_json::to_string(load.wall).unwrap();
             let lists = match kind {
                 Kind::Main => String::new(),
@@ -177,7 +188,7 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
                 key,
                 "wall,visible,patrol,playback,channel_audio,audio_revision,change_source,wall_revision:window.__cwWallRevision",
             );
-            format!("if (!window.casterSaveWall) {{ window.casterInitialWall=JSON.parse({initial});{lists} Object.defineProperty(window,'casterSaveWall',{{value:(wall,visible,patrol,playback,channel_audio,audio_revision,change_source)=>{save}}}); }}")
+            format!("if (!window.casterSaveWall) {{ window.casterPaneWidths={panes}; window.casterInitialWall=JSON.parse({initial});{lists} Object.defineProperty(window,'casterSaveWall',{{value:(wall,visible,patrol,playback,channel_audio,audio_revision,change_source)=>{save}}}); }}")
         }
         Part::LiveChat => {
             let (preferences, recent, chat) = (

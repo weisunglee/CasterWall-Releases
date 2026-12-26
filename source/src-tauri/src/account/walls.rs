@@ -631,6 +631,7 @@ impl Bridge {
             },
             &script::Load {
                 key,
+                panes: self.pane_widths(wall),
                 wall: &serde_json::to_string(&saved).unwrap(),
                 player: &serde_json::json!({
                     "base": self.hub.base(),
@@ -903,6 +904,7 @@ impl Bridge {
         match asked(source, page, key, body, accepts) {
             Asked::Refused => return false,
             Asked::Other => return self.chat_request(source, page, key, body, None, wall),
+            Asked::PlayerPatch(patch) => self.patch_player(patch, "wall_page"),
             Asked::Pin(request) => {
                 let reply = request.apply(self.app.get_window(&crate::wall_window::label(wall)));
                 crate::wall_window::evaluate(wall, &reply);
@@ -923,6 +925,7 @@ impl Bridge {
                 self.chat_rooms(wall, open);
                 self.save_wall_layout(wall, Some(saved));
             }
+            Asked::PaneWidths(widths) => self.save_pane_widths(wall, widths),
             Asked::RenameWall(name) => self.rename_wall(wall, &name),
             Asked::ConfirmGrow(request) => self.confirm_wall_growth(wall, &request.confirm_grow),
             Asked::MoveSlot(request) => {

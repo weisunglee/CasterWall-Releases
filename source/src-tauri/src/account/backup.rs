@@ -1,4 +1,5 @@
 use super::{
+    shortcuts::Shortcuts,
     walls::{valid_layouts, Layouts},
     Appearance, Bridge, ChatPreferences, Layout, PlayerPreferences, RaidMode, Theme, VolumeFollow,
     Wall,
@@ -240,7 +241,12 @@ impl Playback {
             raid: p.raid,
             live_alert: p.live_alert,
             live_sound: p.live_sound,
-            foreign: Vec::new(),
+            foreign: vec![Foreign {
+                index: usize::MAX,
+                key: "shortcuts".into(),
+                json: to_raw_value(&p.shortcuts.clone().unwrap_or_else(Shortcuts::defaults))
+                    .unwrap(),
+            }],
         }
     }
 
@@ -255,6 +261,13 @@ impl Playback {
             raid: self.raid,
             live_alert: self.live_alert,
             live_sound: self.live_sound,
+            shortcuts: self
+                .foreign
+                .iter()
+                .find(|field| field.key == "shortcuts")
+                .and_then(|field| serde_json::from_str(field.json.get()).ok())
+                .and_then(Shortcuts::parse)
+                .or(local.shortcuts.clone()),
             ..local
         }
     }
@@ -516,7 +529,12 @@ impl Backup {
                     .iter()
                     .filter(|item| item.key != PATROL_AUDIO)
                     .count()
-                    + self.playback.foreign.len(),
+                    + self
+                        .playback
+                        .foreign
+                        .iter()
+                        .filter(|item| item.key != "shortcuts")
+                        .count(),
             ),
         ]
         .into_iter()

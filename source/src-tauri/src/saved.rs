@@ -85,7 +85,7 @@ const fn plain(
 }
 
 #[rustfmt::skip]
-pub const FILES: [Saved; 36] = {
+pub const FILES: [Saved; 38] = {
     use Home::{Cache, Data, Default, Shared};
     use Kind::{Family, File, Folder};
     use Move::{Carried, Recognized, Reserved};
@@ -109,6 +109,8 @@ pub const FILES: [Saved; 36] = {
         plain(crate::archive::policy::FILE, File, Some(LARGE), Shared, Carried, true, true),
         plain("window-diagnostics.json", File, None, Shared, Carried, true, true),
         plain("privacy-notice.json", File, Some(SMALL), Shared, Carried, false, true),
+        plain(crate::preferences_window::size::FILE, File, Some(SMALL), Default, Reserved, false, true),
+        plain(crate::account::panes::FILE, File, Some(SMALL), Default, Reserved, false, true),
         plain(crate::storage::POINTER, File, Some(SMALL), Default, Reserved, false, true),
         plain(crate::eventsub::SESSION_FILE, File, Some(SMALL), Default, Reserved, false, true),
         plain("account.lock", File, None, Default, Reserved, false, true),

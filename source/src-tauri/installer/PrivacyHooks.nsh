@@ -45,6 +45,8 @@ Var RemoveCasterwallData
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\guest-recent.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugin-settings.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\plugin-data.json"
+    Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\settings-window.json"
+    Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\wall-pane-widths.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\settings-location.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\locale.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\window-diagnostics.json"

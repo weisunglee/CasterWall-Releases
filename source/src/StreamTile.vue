@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { resizingPane } from './paneWidths'
+import { accessibleShortcut, shortcutTitle } from './shortcuts'
 import { useSaved } from './useSaved'
 import LargerSlotIcon from './LargerSlotIcon.vue'
 import WindowPin from './WindowPin.vue'
@@ -27,7 +29,7 @@ import TileIdentity from './TileIdentity.vue'
 import { Volume2 } from 'pulsoicon-vue/icons/volume-2'
 import { VolumeX } from 'pulsoicon-vue/icons/volume-x'
 import HlsPlayer from './HlsPlayer.vue'
-import { playerAvailable, playerPreferences, masterMuted, masterVolume, switchingWall } from './player'
+import { playerAvailable, playerPreferences, wallBinding, masterMuted, masterVolume, switchingWall } from './player'
 
 const { saved, showSaved } = useSaved()
 const props = defineProps<{
@@ -55,6 +57,9 @@ const details = computed(() => {
 const zoom = computed(() => !!tile.value && zoomed.value === tile.value)
 const zoomLabel = computed(() => zoom.value ? t('Restore layout') : props.focused ? t('Enlarge slot') :
   props.patrol ? t('Stop patrol to select a slot') : t('Select the slot first'))
+const zoomBinding = computed(() => props.focused && !props.patrol ? wallBinding('zoom') : null)
+const zoomTitle = computed(() => shortcutTitle(zoomLabel.value,zoomBinding.value))
+const zoomKeys = computed(() => accessibleShortcut(zoomBinding.value))
 watch(() => props.focused, active => {
   if (!active && zoom.value) zoomed.value = undefined
 })
@@ -62,7 +67,8 @@ const reduceLabel = computed(() => props.smallerLayout === 1 ? t('Switch to 1 sl
 watch(zoomRequest, request => {
   if (!request) return
   if (props.focused && request.slot === props.slotNumber && channel.value) {
-    zoomed.value = tile.value
+    if (request.toggle) toggleZoom()
+    else zoomed.value = tile.value
   }
 })
 const playerSpace = ref<HTMLElement>()
@@ -129,7 +135,7 @@ function outside(e: PointerEvent) {
 onMounted(() => {
   observer = new ResizeObserver(([entry]) => {
     const {width, height} = entry.contentRect
-    fits.value = width >= 400 && height >= 300
+    if (!resizingPane.value) fits.value = width >= 400 && height >= 300
   })
   if (playerSpace.value) observer.observe(playerSpace.value)
   document.addEventListener('keydown', escape)
@@ -146,6 +152,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize',dismissMenu)
   window.removeEventListener('blur',dismissMenu)
 })
+watch(resizingPane, active => {
+  if (active || native.value || !playerSpace.value) return
+  const { clientWidth, clientHeight } = playerSpace.value
+  fits.value = clientWidth >= 400 && clientHeight >= 300
+}, { flush: 'post' })
 const frame = ref<HTMLIFrameElement>()
 const frameActive = ref(false)
 watch(frame, () => { frameActive.value = false }, {flush:'sync'})
@@ -402,12 +413,12 @@ function submit() {
       <button v-if="!patrol && !locked" class="tile-action secondary remove" type="button" :aria-label="t('Close stream')" :title="t('Close stream')" @click="remove()"><Trash :size="16"/></button>
       <template v-if="zoom">
         <WindowPin/>
-        <button class="tile-action" type="button" :title="zoomLabel" :aria-label="zoomLabel" @click="toggleZoom"><Minimize :size="16"/></button>
+        <button class="tile-action" type="button" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" :aria-label="zoomLabel" @click="toggleZoom"><Minimize :size="16"/></button>
       </template>
     </div>
     <div v-else></div>
     <div v-if="menuOpen" ref="menu" :popover="typeof menuButton?.showPopover === 'function' ? 'manual' : undefined" class="tile-menu" :aria-label="t('Stream actions')">
-      <button :disabled="!focused" type="button" @click="toggleZoom"><component :is="zoom ? Minimize : Maximize" :size="16"/>{{ zoomLabel }}</button>
+      <button :disabled="!focused" type="button" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" @click="toggleZoom"><component :is="zoom ? Minimize : Maximize" :size="16"/>{{ zoomLabel }}</button>
       <button v-if="canEnlargePartially" class="larger-action" type="button" :aria-pressed="larger" @click="toggleLarger"><LargerSlotIcon/>{{ t('Larger slot') }}</button>
       <button type="button" @click="closeMenu(); openChat()"><MessageCircle :size="16"/>{{ t('Chat') }}</button>
       <button v-for="action in actions" :key="action.name" type="button" :aria-pressed="action.pressed" @click="closeMenu(); action.run()"><component :is="action.icon" :size="16"/>{{ action.label }}</button>
@@ -418,7 +429,7 @@ function submit() {
     </div>
     <div ref="playerSpace" class="player-space">
     <span v-if="linkPreview" class="channel-drop-label slot-drop-label">{{ channel ? t('Replace slot') : t('Add stream') }}</span>
-    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
+    <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
     <iframe
       v-else-if="channel && started === channel"
       ref="frame" @load="loaded"
@@ -438,7 +449,7 @@ function submit() {
       </label>
       <div v-else>
         <span>{{ t('Not enough space') }}</span>
-        <button type="button" :disabled="!focused" :title="zoomLabel" :aria-label="zoomLabel" @click="toggleZoom">
+        <button type="button" :disabled="!focused" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" :aria-label="zoomLabel" @click="toggleZoom">
           <span>{{ zoomLabel }}</span><component :is="zoom ? Minimize : Maximize" :size="14" aria-hidden="true"/>
         </button>
         <button v-if="smallerLayout && !zoom" type="button" :title="reduceLabel" :aria-label="reduceLabel" @click="emit('reduce')">
