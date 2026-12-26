@@ -751,7 +751,7 @@ impl Api {
                 data: Vec<Profile>,
             }
             let users: Users = match decode(fetch(session).await).await {
-                Err(Error::Unauthorized) => {
+                Err(Error::Unauthorized) if !session.tokens.refresh_token.is_empty() => {
                     self.refresh(session).await?;
                     decode(fetch(session).await).await?
                 }

@@ -33,6 +33,18 @@ pub(crate) fn clip_link(value: &str) -> bool {
     clip_slug(value).is_some()
 }
 
+pub(crate) fn clip_channel(value: &str) -> Option<String> {
+    clip_slug(value)?;
+    let url = Url::parse(value).ok()?;
+    (url.host_str()? != "clips.twitch.tv").then(|| {
+        url.path()
+            .split('/')
+            .nth(1)
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    })
+}
+
 pub(crate) fn clip_slug(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
     if !matches!(url.scheme(), "http" | "https")
@@ -76,6 +88,7 @@ pub(crate) struct Clip {
     id: String,
     title: String,
     broadcaster_name: String,
+    broadcaster_id: Option<String>,
     thumbnail_url: String,
     duration: Option<f64>,
     view_count: Option<u64>,
@@ -154,6 +167,7 @@ pub(crate) struct Lookup {
     state: Mutex<State>,
     logout: Arc<AtomicBool>,
     publish: Box<dyn Fn(Results) + Send + Sync>,
+    changed: tokio::sync::Notify,
 }
 
 struct State {
@@ -188,6 +202,7 @@ impl Lookup {
             }),
             logout,
             publish: Box::new(publish),
+            changed: tokio::sync::Notify::new(),
         }
     }
 
@@ -224,6 +239,32 @@ impl Lookup {
             tokio::spawn(Self::drain(Arc::downgrade(self)));
         }
         results
+    }
+
+    pub(crate) async fn broadcaster(
+        self: &Arc<Self>,
+        slug: &str,
+    ) -> Option<(String, String, String)> {
+        let results = self.submit(vec![slug.to_owned()]);
+        if let Some(clip) = results.clips.into_iter().next() {
+            return Some((clip.broadcaster_id?, clip.title, clip.broadcaster_name));
+        }
+        let key = slug.to_ascii_lowercase();
+        while !self.logout.load(Ordering::Acquire) {
+            let changed = self.changed.notified();
+            {
+                let mut state = self.state.lock().unwrap();
+                if let Some(clip) = state.cache.get(&key, Instant::now()) {
+                    let clip = clip?;
+                    return Some((clip.broadcaster_id?, clip.title, clip.broadcaster_name));
+                }
+                if !state.pending.contains(&key) {
+                    return None;
+                }
+            }
+            changed.await;
+        }
+        None
     }
 
     async fn drain(lookup: Weak<Self>) {
@@ -275,6 +316,7 @@ impl Lookup {
                 return;
             }
             let results = lookup.complete(batch, response, backoff);
+            lookup.changed.notify_waiters();
             if !results.is_empty() {
                 (lookup.publish)(results);
             }

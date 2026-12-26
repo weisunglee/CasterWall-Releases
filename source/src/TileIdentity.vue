@@ -2,7 +2,7 @@
 import { Lock } from 'pulsoicon-vue/icons/lock'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = defineProps<{ locked:boolean; name: string; details: string; mark?: string; title?: string; avatar?: string; obscured: boolean }>()
+const props = defineProps<{ locked:boolean; name: string; details: string; mark?: string; title?: string; avatar?: string; obscured: boolean; prioritizeName?: boolean }>()
 const label = computed(() => props.title ? `${props.name} · ${props.title}` : props.name)
 const heading = ref<HTMLElement>()
 const viewport = ref<HTMLElement>()
@@ -46,14 +46,16 @@ onBeforeUnmount(() => observer.disconnect())
 </script>
 
 <template>
-  <h2 ref="heading" tabindex="0" :aria-label="label" :aria-description="details || undefined" @mouseenter="show" @mouseleave="dismiss"
+  <h2 ref="heading" :class="{'priority-identity': prioritizeName}" tabindex="0" :aria-label="label" :aria-description="details || undefined" @mouseenter="show" @mouseleave="dismiss"
     @focus="show" @blur="dismiss" @keydown.esc="tip?.hidePopover?.()">
     <span class="avatar tile-avatar" :class="mark" aria-hidden="true">{{ name.slice(0, 1) }}<img v-if="avatar" :key="avatar" :src="avatar" alt="" referrerpolicy="no-referrer" @error="($event.target as HTMLImageElement).hidden = true"></span>
     <Lock v-if="locked" class="channel-lock" :size="13" aria-hidden="true"/>
-    <span ref="viewport" class="identity-window" aria-hidden="true">
-      <span class="identity-track" :class="{ scrolling: distance && !obscured }" :style="{ animationDuration: distance / 24 + 's' }">
-        <span ref="text">{{ name }}<span v-if="title"> · {{ title }}</span></span>
-        <span v-if="distance && !obscured">{{ name }}<span v-if="title"> · {{ title }}</span></span>
+    <span class="identity-size" :data-name="prioritizeName ? name : undefined">
+      <span ref="viewport" class="identity-window" aria-hidden="true">
+        <span class="identity-track" :class="{ scrolling: distance && !obscured }" :style="{ animationDuration: distance / 24 + 's' }">
+          <span ref="text">{{ name }}<span v-if="title"> · {{ title }}</span></span>
+          <span v-if="distance && !obscured">{{ name }}<span v-if="title"> · {{ title }}</span></span>
+        </span>
       </span>
     </span>
   </h2>
@@ -62,6 +64,11 @@ onBeforeUnmount(() => observer.disconnect())
 
 <style>
 .tile-heading h2 { display: flex; align-items: center; gap: inherit; min-width: 18px; flex: 1; }
+.identity-size { display: contents; }
+.tile-heading h2.priority-identity { flex: 0 1 auto; }
+.priority-identity .identity-size { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.priority-identity .identity-size::before { content: attr(data-name); visibility: hidden; white-space: nowrap; min-width: 84px; grid-area: 1 / 1; }
+.priority-identity .identity-window { grid-area: 1 / 1; }
 .identity-window { min-width: 0; flex: 1; overflow: hidden; container-type: inline-size; }
 .identity-track { display: flex; width: max-content; gap: 32px; white-space: nowrap; }
 .identity-track > span > span { font-weight: 400; color: var(--muted); }

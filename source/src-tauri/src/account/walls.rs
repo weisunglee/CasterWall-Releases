@@ -433,9 +433,7 @@ impl Bridge {
         let selection = match &request {
             super::AudioFocusRequest::Select(slot) => Some((*slot, "user")),
             super::AudioFocusRequest::Command(request) => Some((Some(request.command), "command")),
-            super::AudioFocusRequest::Move(_)
-            | super::AudioFocusRequest::Patrol(_)
-            | super::AudioFocusRequest::Clip(_) => None,
+            super::AudioFocusRequest::Move(_) | super::AudioFocusRequest::Patrol(_) => None,
         };
         if let Some((slot, source)) = selection {
             self.chat_diagnostics.log.fields(

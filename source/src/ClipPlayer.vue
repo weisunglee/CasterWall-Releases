@@ -13,10 +13,10 @@ import { qualityCap, registerQualityPicture, streams } from './playback'
 import { masterVolume } from './player'
 
 const props = defineProps<{
-  slug: string; duration?: number | null; mutedByWall: boolean; mutedBySelection: boolean; initialVolume: number
-  canEnlargePartially?: boolean; larger?: boolean; zoom: boolean; focused: boolean; zoomLabel: string; zoomTitle: string; zoomKeys?: string
+  slug: string; duration?: number | null; mutedByWall: boolean; initialVolume: number
+  canEnlargePartially?: boolean; larger?: boolean; zoom: boolean; zoomLabel: string; zoomTitle: string
 }>()
-const emit = defineEmits<{ close: []; zoom: []; toggleLarger: []; unmute: [] }>()
+const emit = defineEmits<{ close: []; zoom: []; toggleLarger: [] }>()
 const video = ref<HTMLVideoElement>()
 const picture = ref<HTMLElement>()
 const state = ref<'loading' | 'ready' | 'failed' | 'missing'>('loading')
@@ -29,7 +29,7 @@ const volume = ref(props.initialVolume || 1)
 let lastVolume = volume.value
 const remaining = ref(0)
 const dragging = ref(false)
-const silent = computed(() => muted.value || props.mutedByWall || props.mutedBySelection || volume.value === 0)
+const silent = computed(() => muted.value || props.mutedByWall || volume.value === 0)
 const base = `${window.casterPlayer?.base ?? '/play/'}clip/${props.slug}/`
 const controller = new AbortController()
 let file: string | undefined
@@ -104,7 +104,6 @@ async function play() {
 }
 
 function unmute() {
-  if (props.mutedBySelection) emit('unmute')
   muted.value = false
   autoplayMuted.value = false
   if (!volume.value) volume.value = lastVolume
@@ -356,13 +355,13 @@ onBeforeUnmount(() => {
       <input class="clip-seek" type="range" min="0" :max="duration" step="any" :value="elapsed" :disabled="state !== 'ready'" :aria-label="t('Seek')"
         :aria-valuetext="time(elapsed) + ' / ' + time(duration)" @pointerdown="beginSeek" @keydown="seekKey" @input="seekTo(($event.target as HTMLInputElement).valueAsNumber)">
       <span class="clip-time" aria-hidden="true">{{ time(elapsed) }} / {{ time(duration) }}</span>
-      <button class="clip-mute" type="button" :aria-label="silent ? t('Unmute') : t('Mute')" :aria-pressed="silent" :disabled="mutedByWall" @click="muted || !volume || mutedBySelection ? unmute() : muted = true">
+      <button class="clip-mute" type="button" :aria-label="silent ? t('Unmute') : t('Mute')" :aria-pressed="silent" :disabled="mutedByWall" @click="muted || !volume ? unmute() : muted = true">
         <component :is="silent ? VolumeX : Volume2" :size="16" aria-hidden="true"/>
       </button>
       <input class="clip-volume" type="range" min="0" max="1" step="0.01" :value="volume" :aria-label="t('Volume')"
         @input="setVolume">
       <button v-if="canEnlargePartially" class="larger-action" type="button" :aria-pressed="larger" :aria-label="t('Larger slot')" :title="t('Larger slot')" @click="emit('toggleLarger')"><LargerSlotIcon/></button>
-      <button type="button" :disabled="!focused" :aria-label="zoomLabel" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" @click="emit('zoom')">
+      <button type="button" :aria-label="zoomLabel" :title="zoomTitle" @click="emit('zoom')">
         <component :is="zoom ? Minimize : Maximize" :size="16" aria-hidden="true"/>
       </button>
     </div>

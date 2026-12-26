@@ -50,6 +50,15 @@ export function clipSlug(href: string) {
   }
 }
 
+export function clipChannelLogin(href: string) {
+  const url = new URL(href)
+  return url.hostname === 'clips.twitch.tv' ? '' : url.pathname.split('/')[1].toLowerCase()
+}
+
+export function keepClipLinkFocus(event: MouseEvent, href: string) {
+  if (event.button === 0 && !event.ctrlKey && !event.metaKey && clipSlug(href)) event.preventDefault()
+}
+
 export function firstClip(text: string) {
   if (!/twitch\.tv/i.test(text)) return
   for (const { href } of splitLinks(text)) {
@@ -62,6 +71,7 @@ export function firstClip(text: string) {
 export interface ClipPreview {
   title: string
   channel: string
+  channelId?: string
   duration?: number | null
 }
 

@@ -5,7 +5,7 @@ import { ExternalLink } from 'pulsoicon-vue/icons/external-link'
 import { Eye } from 'pulsoicon-vue/icons/eye'
 import { locale, t } from './i18n'
 import { watchClip } from './chatClips'
-import { openChatLink, openChatLinkInBrowser, openClipContextMenu } from './chatLinks'
+import { openChatLink, openChatLinkInBrowser, openClipContextMenu, keepClipLinkFocus } from './chatLinks'
 
 const props = defineProps<{ actor: string; login: string; slug: string; href: string }>()
 const preview = shallowRef<ReturnType<typeof watchClip>['clip']>()
@@ -16,7 +16,7 @@ watch(() => [props.actor, props.login, props.slug] as const, ([actor, login, slu
 }, { immediate: true })
 const clip = computed(() => preview.value?.value)
 const playbackPreview = computed(() => clip.value && {
-  title:clip.value.title, channel:clip.value.broadcaster_name, duration:clip.value.duration,
+  title:clip.value.title, channel:clip.value.broadcaster_name, ...(clip.value.broadcaster_id ? {channelId:clip.value.broadcaster_id} : {}), duration:clip.value.duration,
 })
 const thumbnailFailed = shallowRef(false)
 watch(() => clip.value?.thumbnail_url, () => { thumbnailFailed.value = false })
@@ -32,8 +32,8 @@ const count = computed(() => clip.value?.view_count == null ? '' : new Intl.Numb
 </script>
 
 <template>
-  <div v-if="clip" class="chat-clip-card" @click.self.stop.prevent="openChatLink($event, login, href, playbackPreview)">
-    <a class="chat-clip" :href="href" draggable="false" @click.stop.prevent="openChatLink($event, login, href, playbackPreview)" @auxclick.stop.prevent @contextmenu="openClipContextMenu($event, login, href)">
+  <div v-if="clip" class="chat-clip-card" @mousedown.self="keepClipLinkFocus($event, href)" @click.self.stop.prevent="openChatLink($event, login, href, playbackPreview)">
+    <a class="chat-clip" :href="href" draggable="false" @mousedown="keepClipLinkFocus($event, href)" @click.stop.prevent="openChatLink($event, login, href, playbackPreview)" @auxclick.stop.prevent @contextmenu="openClipContextMenu($event, login, href)">
       <span class="thumbnail" aria-hidden="true">
         <img v-if="!thumbnailFailed" :key="clip.thumbnail_url" :src="clip.thumbnail_url" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="thumbnailFailed = true">
         <Clapperboard v-else :size="20"/>

@@ -106,6 +106,13 @@ enum Command {
     WallFullscreenOff,
     #[serde(skip)]
     Chat(crate::live_chat::Request),
+    #[serde(skip)]
+    ClipProfile {
+        wall: u8,
+        slug: String,
+        login: Option<String>,
+        broadcaster: Option<String>,
+    },
 }
 impl Command {
     fn diagnostic(&self) -> Option<(&'static str, &'static str)> {
@@ -743,7 +750,6 @@ enum AudioFocusRequest {
     Command(AudioFocusCommand),
     Move(AudioFocusMove),
     Patrol(AudioFocusPatrol),
-    Clip(AudioFocusClip),
 }
 
 #[derive(Deserialize, Debug)]
@@ -765,19 +771,13 @@ struct AudioFocusPatrol {
     patrol: bool,
 }
 
-#[derive(Deserialize, Debug)]
-#[serde(deny_unknown_fields)]
-struct AudioFocusClip {
-    clip: bool,
-}
-
 impl AudioFocus {
     fn parse(key: &str, body: &str) -> Option<AudioFocusRequest> {
         let request: Self = serde_json::from_str(body).ok()?;
         let valid = match &request.audio_focus {
             AudioFocusRequest::Select(slot) => slot.is_none_or(|slot| (1..=64).contains(&slot)),
             AudioFocusRequest::Command(request) => (1..=64).contains(&request.command),
-            AudioFocusRequest::Patrol(_) | AudioFocusRequest::Clip(_) => true,
+            AudioFocusRequest::Patrol(_) => true,
             AudioFocusRequest::Move(movement) => {
                 (1..=64).contains(&movement.from) && movement.to <= 64
             }
@@ -966,9 +966,21 @@ impl Commands {
         }
     }
 
+    async fn recv_with_clip_profiles(
+        &mut self,
+        profiles: &mut tokio::task::JoinSet<()>,
+    ) -> Option<Command> {
+        loop {
+            tokio::select! {
+                command = self.recv() => return command,
+                _ = profiles.join_next(), if !profiles.is_empty() => {}
+            }
+        }
+    }
+
     async fn during_refresh<T>(
         &mut self,
-        pending: &mut std::collections::VecDeque<crate::live_chat::Request>,
+        pending: &mut std::collections::VecDeque<Command>,
         work: impl std::future::Future<Output = T>,
         on_cancel: impl Fn(),
     ) -> RefreshWork<T> {
@@ -979,10 +991,10 @@ impl Commands {
                 cmd = self.recv() => match cmd {
                     Some(Command::Logout) => return RefreshWork::Logout,
                     Some(Command::Chat(Cancel)) => {
-                        pending.retain(|request| !matches!(request, Upgrade {} | Grant(_)));
+                        pending.retain(|request| !matches!(request, Command::Chat(Upgrade {} | Grant(_))));
                         on_cancel();
                     }
-                    Some(Command::Chat(request)) => pending.push_back(request),
+                    Some(command @ (Command::Chat(_) | Command::ClipProfile { .. })) => pending.push_back(command),
                     None => return RefreshWork::Closed,
                     _ => {}
                 },
@@ -1880,6 +1892,17 @@ impl Bridge {
                     });
                     let detail = json!({"slug":slug,"login":login,"url":url,"preview":preview});
                     self.wall_script(wall, format!("window.dispatchEvent(new CustomEvent('cw-wall-clip',{{detail:{detail}}}));"));
+                    if !self.guest_mode() {
+                        let login = crate::twitch::clips::clip_channel(url);
+                        let broadcaster =
+                            preview.and_then(|preview| preview.broadcaster_id.clone());
+                        let _ = self.send.try_send(Command::ClipProfile {
+                            wall,
+                            slug,
+                            login,
+                            broadcaster,
+                        });
+                    }
                     return true;
                 }
             }
@@ -3571,6 +3594,7 @@ async fn run(
             ui.logout_requested.clone(),
             publish_clips.clone(),
         ));
+        let mut clip_profiles = tokio::task::JoinSet::new();
         let mut first_refresh = true;
         let mut roster = crate::twitch::Roster::default();
         let mut live = crate::runtime::social::Live::default();
@@ -3800,7 +3824,9 @@ async fn run(
                         }
                         if oauth::chat_complete(scopes) {
                             for login in chat.retry_permissions() {
-                                pending.push_front(crate::live_chat::Request::Open { login });
+                                pending.push_front(Command::Chat(
+                                    crate::live_chat::Request::Open { login },
+                                ));
                             }
                         }
                     }
@@ -3831,7 +3857,7 @@ async fn run(
                 let cmd = match commands.logout.try_recv() {
                     Ok(()) => Command::Logout,
                     Err(_) => match pending.pop_front() {
-                        Some(request) => Command::Chat(request),
+                        Some(command) => command,
                         None => tokio::select! {
                             _ = chat.finish_blocks() => continue,
                             _ = visible.changed() => continue,
@@ -3843,7 +3869,7 @@ async fn run(
                                 continue;
                             }
                             _ = tokio::time::sleep_until(next_refresh) => break,
-                            cmd = commands.recv() => match cmd { Some(cmd) => cmd, None => return },
+                            cmd = commands.recv_with_clip_profiles(&mut clip_profiles) => match cmd { Some(cmd) => cmd, None => return },
                         },
                     },
                 };
@@ -3972,6 +3998,92 @@ async fn run(
                             ui.script(format!("window.dispatchEvent(new CustomEvent('cw-whisper-avatars',{{detail:{detail}}}));"));
                         }
                     }
+                    Command::ClipProfile {
+                        wall,
+                        slug,
+                        login,
+                        broadcaster,
+                    } => {
+                        let ui = ui.clone();
+                        let api = api.clone();
+                        let lookup = clip_lookup.clone();
+                        let mut current = current.socket_session();
+                        clip_profiles.spawn(async move {
+                            let details = if broadcaster.is_none() {
+                                tokio::time::timeout(
+                                    Duration::from_secs(3),
+                                    lookup.broadcaster(&slug),
+                                )
+                                .await
+                                .ok()
+                                .flatten()
+                            } else {
+                                None
+                            };
+                            let broadcaster =
+                                broadcaster.or_else(|| details.as_ref().map(|(id, _, _)| id.clone()));
+                            if let Some((id, title, name)) = &details {
+                                if ui.user.borrow().as_deref() == Some(current.user_id())
+                                    && !ui.logout_requested.load(Ordering::Acquire)
+                                {
+                                    let detail = json!({"slug":slug,"channelId":id,"login":"",
+                                        "name":name,"avatar":"","title":title});
+                                    ui.wall_script(wall, format!("window.dispatchEvent(new CustomEvent('cw-clip-profile',{{detail:{detail}}}));"));
+                                }
+                            }
+                            let cached = {
+                                let names = ui.profiles.lock().unwrap();
+                                (if let Some(id) = &broadcaster {
+                                    names.values().find(|profile| &profile.id == id)
+                                } else {
+                                    login.as_ref().and_then(|login| names.get(login))
+                                })
+                                .cloned()
+                            };
+                            let profile = if let Some(profile) = cached {
+                                Some(profile)
+                            } else if let Some(id) = &broadcaster {
+                                tokio::time::timeout(
+                                    Duration::from_secs(10),
+                                    api.chat_profile(&mut current, id),
+                                )
+                                .await
+                                .ok()
+                                .flatten()
+                            } else if let Some(login) = &login {
+                                let stop = AtomicBool::new(false);
+                                let logins = [login.clone()];
+                                tokio::time::timeout(
+                                    Duration::from_secs(10),
+                                    api.profiles(&mut current, &stop, "login", &logins),
+                                )
+                                .await
+                                .ok()
+                                .and_then(Result::ok)
+                                .and_then(|profiles| {
+                                    profiles
+                                        .into_values()
+                                        .find(|profile| &profile.login == login)
+                                })
+                            } else {
+                                None
+                            };
+                            if let Some(profile) =
+                                profile.filter(|profile| crate::chat::valid_login(&profile.login))
+                            {
+                                if ui.user.borrow().as_deref() == Some(current.user_id())
+                                    && !ui.logout_requested.load(Ordering::Acquire)
+                                {
+                                    let mut detail = json!({"slug":slug,"login":profile.login,
+                                    "name":profile.display_name,"avatar":profile.profile_image_url,"title":details.map(|(_, title, _)| title)});
+                                    if let Some(id) = broadcaster {
+                                        detail["channelId"] = json!(id);
+                                    }
+                                    ui.wall_script(wall, format!("window.dispatchEvent(new CustomEvent('cw-clip-profile',{{detail:{detail}}}));"));
+                                }
+                            }
+                        });
+                    }
                     Command::Chat(Clips { ids, .. }) => publish_clips(clip_lookup.submit(ids)),
                     Command::Chat(Profile { login, user, nonce }) => {
                         let profile = chat
@@ -4014,7 +4126,13 @@ async fn run(
                     }
                     Command::Chat(kind @ (Upgrade {} | Grant(_))) => {
                         chat.reset_checks();
-                        pending.retain(|request| matches!(request, Open { .. } | Close { .. }));
+                        pending.retain(|request| {
+                            matches!(
+                                request,
+                                Command::Chat(Open { .. } | Close { .. })
+                                    | Command::ClipProfile { .. }
+                            )
+                        });
                         ui.grant_state(current.scopes.as_deref(), true);
                         ui.broadcast_chat(
                             "window.dispatchEvent(new Event('cw-grant-start'));".into(),
@@ -4046,7 +4164,7 @@ async fn run(
                                     cmd = commands.recv() => match cmd {
                                         Some(Command::Cancel | Command::Chat(Cancel)) => break Err(crate::locale::tr("Twitch authorization canceled.")),
                                         Some(Command::Logout) => { logout = true; break Err(""); },
-                                        Some(Command::Chat(request @ (Open{..}|Close{..}))) => pending.push_back(request),
+                                        Some(command @ (Command::Chat(Open{..}|Close{..}) | Command::ClipProfile { .. })) => pending.push_back(command),
                                         None => return,
                                         _ => {}
                                     },
@@ -4092,6 +4210,7 @@ async fn run(
         ui.logout_requested.store(true, Ordering::Release);
         api.forget_rotation();
         crate::runtime::social::reset();
+        clip_profiles.shutdown().await;
         drop(clip_lookup);
         ui.archive.revoke();
         chat.shutdown_eventsub().await;

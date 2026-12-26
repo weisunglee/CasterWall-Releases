@@ -11,8 +11,8 @@ export function useChannelNames() {
   function channelAvatar(login: string) {
     return wallNames.value?.[login]?.profile_image_url || avatars.value.get(login)
   }
-  function channelTitle(login: string) {
-    const display = (wallNames.value && Object.hasOwn(wallNames.value, login) ? wallNames.value[login].display_name : undefined) || names.value.get(login)
+  function channelTitle(login: string, fallback?: string) {
+    const display = (wallNames.value && Object.hasOwn(wallNames.value, login) ? wallNames.value[login].display_name : undefined) || names.value.get(login) || fallback
     if (!display) return login
     return display.toLowerCase() === login ? display : `${display}（${login}）`
   }

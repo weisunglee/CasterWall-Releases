@@ -4,6 +4,7 @@ interface Clip {
   id: string
   title: string
   broadcaster_name: string
+  broadcaster_id: string | null
   thumbnail_url: string
   duration?: number
   view_count?: number
@@ -78,7 +79,7 @@ function flush() {
 export function clipPreview(actor: string | undefined, slug: string | undefined) {
   if (!actor || !slug) return
   const clip = cache.get(actor + ':' + slug.toLowerCase())?.clip.value
-  if (clip) return {title:clip.title, channel:clip.broadcaster_name, duration:clip.duration}
+  if (clip) return {title:clip.title, channel:clip.broadcaster_name, ...(clip.broadcaster_id ? {channelId:clip.broadcaster_id} : {}), duration:clip.duration}
 }
 
 export function watchClip(actor: string, login: string, slug: string) {

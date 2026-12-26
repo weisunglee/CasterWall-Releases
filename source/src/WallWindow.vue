@@ -14,7 +14,7 @@ declare global { interface Window {
 const { names, avatars, channelAvatar, channelTitle } = useChannelNames()
 const wall = ref<InstanceType<typeof WallView>>()
 const profileCards = ref<InstanceType<typeof ProfileCards>>()
-const viewers = useGuestViewers(computed(() => wall.value?.guest ?? false), computed(() => wall.value?.visibleLogins ?? []))
+const viewers = useGuestViewers(computed(() => wall.value?.guest ?? false), computed(() => wall.value?.identityLogins ?? []))
 watch(viewers, rows => {
   names.value = new Map([...rows].map(([login, row]) => [login, row.name]))
   avatars.value = new Map([...rows].map(([login, row]) => [login, row.avatar]))

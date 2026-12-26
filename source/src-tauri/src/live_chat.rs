@@ -143,12 +143,15 @@ pub struct ClipPreview {
     title: String,
     channel: String,
     duration: Option<f64>,
+    #[serde(rename = "channelId", skip_serializing_if = "Option::is_none")]
+    pub(crate) broadcaster_id: Option<String>,
 }
 
 impl ClipPreview {
     fn valid(&self) -> bool {
         self.title.len() <= 1024
             && self.channel.len() <= 128
+            && self.broadcaster_id.as_deref().is_none_or(commands::id)
             && self
                 .duration
                 .is_none_or(|seconds| seconds > 0.0 && seconds.is_finite())

@@ -38,16 +38,11 @@ import { playerAvailable, playerPreferences, wallBinding, masterMuted, masterVol
 
 const { saved, showSaved } = useSaved()
 const props = defineProps<{
-  clip?: WallClip; clipVersion?: number; clipMuted?: boolean; clipSoloMuted?: boolean; canEnlargePartially?: boolean; larger?: boolean; linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
-const clipChannel = computed(() => {
-  if (!props.clip) return ''
-  const url = new URL(props.clip.url)
-  return props.clip.preview?.channel || (url.hostname === 'clips.twitch.tv' ? '' : url.pathname.split('/')[1])
-})
+  clip?: WallClip; clipVersion?: number; clipMuted?: boolean; clipChannel?: string; clipTitle?: string; clipAvatar?: string; canEnlargePartially?: boolean; larger?: boolean; linkPreview?: boolean; focused:boolean; startPaused:boolean; guest:boolean; background:boolean; patrol:boolean; locked:boolean; blocked:boolean; silence:boolean; focusMute?:boolean; audio: TileAudio; slotNumber: number, channelTitle: string; streamTitle?: string; viewers?: number | null; channelAvatar?: string, chatOpen: boolean; smallerLayout?: number }>()
 const counts = new Intl.NumberFormat(locale.value)
 const windowCanMove = () => !!window.casterMoveSlot
 const lockLabel = computed(() => props.locked ? t('Unlock channel') : t('Lock channel'))
-const emit = defineEmits<{closeClip: []; clipUnmute: []; toggleLarger: []; toggleLock: []; menuChange: []; select: [count: number]; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
+const emit = defineEmits<{closeClip: []; toggleLarger: []; toggleLock: []; menuChange: []; select: [count: number]; toggleFocusAudio: [restore?: boolean]; volume: [number]; failed: [boolean]; suspend: [paused: boolean], move: [event: PointerEvent], nativeMove: [event: DragEvent], notify: [message: string], chat: [], follow: []; videoClick: [count: number, tile: HTMLElement], reduce: []}>()
 const tile = ref<HTMLElement>()
 const menuButton = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
@@ -65,18 +60,18 @@ const details = computed(() => {
   return lines.join(' · ')
 })
 const zoom = computed(() => !!tile.value && zoomed.value === tile.value)
-const zoomLabel = computed(() => zoom.value ? t('Restore layout') : props.focused ? t('Enlarge slot') :
+const zoomLabel = computed(() => zoom.value ? t('Restore layout') : (props.clip || props.focused) ? t('Enlarge slot') :
   props.patrol ? t('Stop patrol to select a slot') : t('Select the slot first'))
 const zoomBinding = computed(() => props.focused && !props.patrol ? wallBinding('zoom') : null)
 const zoomTitle = computed(() => shortcutTitle(zoomLabel.value,zoomBinding.value))
 const zoomKeys = computed(() => accessibleShortcut(zoomBinding.value))
 watch(() => props.focused, active => {
-  if (!active && zoom.value) zoomed.value = undefined
+  if (!active && zoom.value && !props.clip) zoomed.value = undefined
 })
 const reduceLabel = computed(() => props.smallerLayout === 1 ? t('Switch to 1 slot') : t('Switch to {a} slots', { a: props.smallerLayout }))
 watch(zoomRequest, request => {
   if (!request) return
-  if (props.focused && request.slot === props.slotNumber && (channel.value || props.clip)) {
+  if (props.focused && request.slot === props.slotNumber && channel.value) {
     if (request.toggle) toggleZoom()
     else zoomed.value = tile.value
   }
@@ -86,11 +81,13 @@ const fits = ref(false)
 const native = computed(() => playerAvailable.value && playerPreferences.value.native)
 const playable = computed(() => native.value || fits.value)
 let observer: ResizeObserver
-async function openMenu(event?: MouseEvent) {
-  if (!channel.value) return
-  const trigger = menuButton.value?.getBoundingClientRect()
+let menuOrigin: HTMLElement | undefined
+async function openMenu(event?: MouseEvent, keyboardTarget?: HTMLElement) {
+  if (!channel.value && !props.clip) return
+  const trigger = (keyboardTarget ?? menuButton.value)?.getBoundingClientRect()
   const x = event?.clientX || event?.clientY ? event.clientX : trigger?.left ?? 0
   const y = event?.clientX || event?.clientY ? event.clientY : trigger?.bottom ?? 0
+  if (!menuOpen.value) menuOrigin = props.clip && document.activeElement instanceof HTMLElement ? document.activeElement : menuButton.value
   menuOpen.value = true
   await nextTick()
   const panel = menu.value
@@ -103,15 +100,32 @@ async function openMenu(event?: MouseEvent) {
   first?.focus({ preventScroll: true })
 }
 function contextMenu(event: MouseEvent) {
-  if (!channel.value || editing.value) return
+  if ((!channel.value && !props.clip) || editing.value) return
   event.preventDefault()
   void openMenu(event)
+}
+function clipMenuKey(event: KeyboardEvent) {
+  if (!props.clip || menuOpen.value || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+  event.preventDefault()
+  void openMenu(undefined, event.target as HTMLElement)
+}
+function keepClipSurfaceFocus(event: MouseEvent) {
+  if (props.clip && (event.button === 2 || (event.button === 0 && !(event.target as Element).closest('input'))))
+    event.preventDefault()
 }
 function closeMenu() {
   menu.value?.hidePopover?.()
   menuOpen.value = false
-  menuButton.value?.focus({ preventScroll: true })
+  if (menuOrigin?.isConnected) menuOrigin.focus({ preventScroll: true })
 }
+function browseClip(event: MouseEvent) {
+  if (!props.clip) return
+  if (menuOpen.value) closeMenu()
+  openChatLinkInBrowser(event, props.clip.login, props.clip.url)
+}
+watch(() => props.clipVersion, () => {
+  if (menuOpen.value) closeMenu()
+})
 async function toggleLarger() {
   const restoreFocus = tile.value?.contains(document.activeElement)
   if (menuOpen.value) closeMenu()
@@ -119,11 +133,11 @@ async function toggleLarger() {
   if (!restoreFocus) return
   await nextTick()
   const direct = tile.value?.querySelector<HTMLButtonElement>(':is(.tile-heading, .tile-bar) .larger-action')
-  const target = direct?.offsetWidth ? direct : menuButton.value
+  const target = direct?.offsetWidth ? direct : props.clip ? tile.value?.querySelector<HTMLButtonElement>('.clip-controls .larger-action') : menuButton.value
   target?.focus({preventScroll:true})
 }
 function toggleZoom() {
-  if (!props.focused && !zoom.value) return
+  if (!props.clip && !props.focused && !zoom.value) return
   if (menuOpen.value) closeMenu()
   zoomed.value = zoom.value ? undefined : tile.value
 }
@@ -295,6 +309,7 @@ function follow(event: MouseEvent) {
     emit('videoClick', event.detail, tile.value)
     return
   }
+  if (props.clip) return
   emit('select', event.detail)
   if (event.detail === 1) emit('follow')
 }
@@ -379,17 +394,18 @@ function submit() {
 </script>
 
 <template>
-  <section ref="tile" class="tile" :class="[{zoom, focused, blocked, editing, cinema: zoom && native && !editing, menuOpen}, parts.map(part => part.tileClass)]" @contextmenu="contextMenu"
-    @keydown.enter="($event.target as Element).closest('h2') && !zoomed && emit('select', 0)"
+  <section ref="tile" class="tile" :class="[{zoom, focused, blocked, editing, cinema: zoom && native && !editing, menuOpen}, parts.map(part => part.tileClass)]" @contextmenu="contextMenu" @keydown="clipMenuKey" @mousedown="keepClipSurfaceFocus"
+    @keydown.enter="!clip && ($event.target as Element).closest('h2') && !zoomed && emit('select', 0)"
     @pointerdown.capture="startFollow" @pointermove="trackFollow" @pointercancel="cancelFollow" @click="follow" :aria-label="t('Slot {a}', { a: slotNumber + slotBase })">
     <Ban v-if="blocked" class="no-drop" :size="30" aria-hidden="true"/>
     <div v-if="clip" class="tile-heading clip-heading">
-      <button class="tile-drag" type="button" :aria-label="t('Drag clip to another slot')" :title="t('Drag clip to another slot')" @pointerdown="drag"><Film :size="16" aria-hidden="true"/></button>
-      <h2 tabindex="0" :title="clip.preview?.title || clipChannel || t('Clip')">{{ clip.preview?.title || clipChannel || t('Clip') }}</h2>
-      <span v-if="clip.preview?.title && clipChannel" class="clip-heading-channel" :title="clipChannel">{{ clipChannel }}</span>
-
-      <button class="tile-action" type="button" :aria-label="t('Open in browser')" :title="t('Open in browser')" @click="openChatLinkInBrowser($event, clip.login, clip.url)"><ExternalLink :size="16" aria-hidden="true"/></button>
-      <button class="tile-action" type="button" :aria-label="t('Close clip')" :title="t('Close clip')" @click="emit('closeClip')"><X :size="16" aria-hidden="true"/></button>
+      <button class="tile-drag" type="button" :aria-label="t('Drag clip to another slot')" :title="t('Drag clip to another slot')" @pointerdown="drag">⠿</button>
+      <span class="clip-marker" aria-hidden="true"><Film :size="14"/></span>
+      <TileIdentity v-if="clipChannel" :name="clipChannel" :avatar="clipAvatar" :locked="false" :details="clipTitle || ''" :obscured="!!zoomed && !zoom" prioritize-name/>
+      <component v-if="clipTitle || !clipChannel" :is="clipChannel ? 'span' : 'h2'" class="clip-heading-title"
+        :tabindex="clipChannel ? undefined : 0" :title="clipTitle || t('Clip')">{{ clipTitle || t('Clip') }}</component>
+      <button ref="menuButton" class="tile-action clip-browse" type="button" :aria-label="t('Open in browser')" :title="t('Open in browser')" @click="browseClip"><ExternalLink :size="16" aria-hidden="true"/></button>
+      <button class="tile-action" type="button" :aria-label="t('Close')" :title="t('Close')" @click="emit('closeClip')"><X :size="16" aria-hidden="true"/></button>
     </div>
     <form v-else-if="!patrol && !locked && (editing || !channel)" class="tile-bar" novalidate @submit.prevent="submit">
       <input
@@ -435,7 +451,12 @@ function submit() {
       </template>
     </div>
     <div v-else></div>
-    <div v-if="menuOpen" ref="menu" :popover="typeof menuButton?.showPopover === 'function' ? 'manual' : undefined" class="tile-menu" :aria-label="t('Stream actions')">
+    <div v-if="menuOpen" ref="menu" :popover="typeof menuButton?.showPopover === 'function' ? 'manual' : undefined" class="tile-menu" :aria-label="clip ? t('Clip actions') : t('Stream actions')">
+      <template v-if="clip">
+        <button type="button" @click="browseClip"><ExternalLink :size="16" aria-hidden="true"/>{{ t('Open in browser') }}</button>
+        <button type="button" @click="closeMenu(); emit('closeClip')"><X :size="16" aria-hidden="true"/>{{ t('Close') }}</button>
+      </template>
+      <template v-else>
       <button :disabled="!focused" type="button" :title="zoomTitle" :aria-keyshortcuts="zoomKeys" @click="toggleZoom"><component :is="zoom ? Minimize : Maximize" :size="16"/>{{ zoomLabel }}</button>
       <button v-if="canEnlargePartially" class="larger-action" type="button" :aria-pressed="larger" @click="toggleLarger"><LargerSlotIcon/>{{ t('Larger slot') }}</button>
       <button type="button" @click="closeMenu(); openChat()"><MessageCircle :size="16"/>{{ t('Chat') }}</button>
@@ -444,11 +465,12 @@ function submit() {
       <button type="button" @click="closeMenu(); copy()"><Copy :size="16"/>{{ t('Copy URL') }}</button>
       <button v-if="!patrol && !locked" type="button" @click="closeMenu(); beginEdit()"><Pencil :size="16"/>{{ t('Edit URL') }}</button>
       <button v-if="!patrol && !locked" type="button" @click="remove(true)"><Trash :size="16"/>{{ t('Close stream') }}</button>
+      </template>
     </div>
     <div ref="playerSpace" class="player-space">
     <span v-if="linkPreview" class="channel-drop-label slot-drop-label">{{ channel || clip ? t('Replace slot') : t('Add stream') }}</span>
     <ClipPlayer v-if="clip" :key="clipVersion" :slug="clip.slug" :duration="clip.preview?.duration" :initial-volume="audio.volume"
-      :muted-by-wall="!!clipMuted" :muted-by-selection="!!clipSoloMuted" @unmute="emit('clipUnmute')" :zoom="zoom" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys"
+      :muted-by-wall="!!clipMuted" :zoom="zoom" :zoom-label="zoomLabel" :zoom-title="zoomTitle"
       :can-enlarge-partially="canEnlargePartially" :larger="larger" @toggle-larger="toggleLarger"
       @close="emit('closeClip')" @zoom="toggleZoom"/>
     <HlsPlayer :slot-number="slotNumber" :focused="focused" :zoom-label="zoomLabel" :zoom-title="zoomTitle" :zoom-keys="zoomKeys" :start-paused="startPaused" @suspend="emit('suspend',$event)" :patrol="patrol" v-model:manual="manual" v-else-if="channel && native" :audio="audio" :focus-mute="focusMute" @toggle-focus-audio="emit('toggleFocusAudio',$event)" @volume="emit('volume',$event)" @failed="emit('failed',$event)" :background="background" :silence="silence" :login="channel" :zoom="zoom" @zoom="toggleZoom"/>
@@ -486,8 +508,24 @@ function submit() {
 
 
 <style scoped>
-.clip-heading h2, .clip-heading-channel { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:inherit; }
-.clip-heading h2 { flex:1 1 auto; }
-.clip-heading-channel { color:var(--muted); flex:0 2 auto; }
-.clip-heading .tile-drag { display:grid; place-items:center; }
+.clip-heading-title { flex:1 0 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+.clip-heading h2.clip-heading-title { display:block; }
+.clip-marker { display:grid; place-items:center; flex:none; width:24px; height:18px; border-radius:4px; background:var(--accent); color:var(--accent-text); }
+.clip-heading :deep(.priority-identity) { overflow:hidden; }
+@container (max-width: 130px) {
+  .clip-marker { width:18px; }
+  .clip-heading .tile-action { width:16px; }
+}
+@container (max-width: 105px) {
+  .clip-heading :deep(.priority-identity) { min-width:0; }
+}
+@container (max-width: 74px) {
+  .clip-marker { width:14px; height:16px; }
+}
+@container (width < 80px) {
+  .clip-heading .clip-browse { display:none; }
+}
+@container (width < 44px) {
+  .clip-heading .tile-action { display:none; }
+}
 </style>

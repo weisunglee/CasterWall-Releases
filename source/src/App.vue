@@ -191,8 +191,8 @@ onBeforeUnmount(() => {
   </main>
   <main v-else>
     <WallView ref="wall" :host="host" @profile="(...args) => profileCards?.open(...args)">
-      <template #sidebar="{ session, visibleLogins, guestChannels, groupTarget, grabbing, ghost, cancel, choose, addStreams, grab, nativeGrab }">
-        <ChannelSidebar ref="sidebar" @session="session" :visible-logins="visibleLogins" :guest-channels="guestChannels" :target="groupTarget" :grabbing="grabbing" :drag="ghost" @cancel="cancel" :expanded="showSidebar" @names="names = $event" @avatars="avatars = $event" @notify="notify" @toggle="cancel(); toggleSidebar()" @choose="choose" @add="addStreams" @grab="grab" @native-grab="nativeGrab"/>
+      <template #sidebar="{ session, identityLogins, guestChannels, groupTarget, grabbing, ghost, cancel, choose, addStreams, grab, nativeGrab }">
+        <ChannelSidebar ref="sidebar" @session="session" :visible-logins="identityLogins" :guest-channels="guestChannels" :target="groupTarget" :grabbing="grabbing" :drag="ghost" @cancel="cancel" :expanded="showSidebar" @names="names = $event" @avatars="avatars = $event" @notify="notify" @toggle="cancel(); toggleSidebar()" @choose="choose" @add="addStreams" @grab="grab" @native-grab="nativeGrab"/>
       </template>
       <template #open-wall>
         <button type="button" class="open-wall" :disabled="!canOpenWall" :title="t('Open another stream wall')" :aria-label="t('Open another stream wall')" @click="openWall"><MonitorPlus :size="18" aria-hidden="true"/></button>
