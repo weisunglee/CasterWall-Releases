@@ -21,8 +21,8 @@ function openWhispers() {
 import WallToast from './WallToast.vue'
 import StarReminder from './StarReminder.vue'
 import { showStarReminder, useStarReminder } from './starReminder'
-import { useNotifications, type Notice } from './notifications'
-const { history, unread, toast, notify, remove, clear, clearPersonal, readAll } = useNotifications()
+import { useNotifications, type GrabNotice, type Notice } from './notifications'
+const { history, unread, toast, heldToast, shownToast, notify, remove, clear, clearPersonal, readAll } = useNotifications()
 import UpdateDialog from './UpdateDialog.vue'
 const updates = useTemplateRef<InstanceType<typeof UpdateDialog>>('updates')
 import { zoomed } from './playback'
@@ -34,6 +34,7 @@ const profileCards = ref<InstanceType<typeof ProfileCards>>()
 import WallView, { type WallHost } from './WallView.vue'
 import { useChannelNames } from './channelNames'
 import { usePluginNotices } from './pluginSurface'
+import { parseChannel } from './wall'
 import { liveAlerts, type LiveChannel } from './liveAlerts'
 
 const detachedDesktop = !!window.ipc
@@ -136,6 +137,24 @@ function selectNotice(item:Notice) {
   if (item.status === 'update') updates.value?.show()
   if (item.channel) openLive(item.channel)
 }
+const grabNotice: GrabNotice = (event, item, lifecycle) => {
+  const channel = item.channel
+  if (!channel || !channel.login || parseChannel('https://www.twitch.tv/' + channel.login) !== channel.login) return
+  const popup = toast.value === item
+  const grabbed = wall.value?.grab(event, {type:'channel', channel, name:channel.name || channel.login, avatar:channel.avatar}, {
+    ...lifecycle,
+    finish(placed, dragged, pointer) {
+      if (popup) heldToast.value = undefined
+      if (placed) {
+        item.unread = false
+        toast.value = undefined
+      }
+      lifecycle.finish(placed, dragged, pointer)
+    },
+  })
+  if (grabbed && popup) heldToast.value = item
+  return grabbed
+}
 function liveName({ login, name }: LiveChannel) {
   return !name || name.toLowerCase() === login ? name || login : `${name}（${login}）`
 }
@@ -199,12 +218,12 @@ onBeforeUnmount(() => {
       </template>
       <template #toolbar>
         <div v-show="!immersive" ref="inboxButtons" class="toolbar-inboxes">
-          <NotificationCenter ref="notifications" :history="history" :unread="unread" @open="openNotifications" @clear="clear" @read="readAll" @select="selectNotice"/>
+          <NotificationCenter ref="notifications" :history="history" :unread="unread" :grab="grabNotice" @open="openNotifications" @clear="clear" @read="readAll" @select="selectNotice"/>
           <WhisperToolbar :suppressed="immersive" :leave-immersive="leaveImmersive" ref="whispers" :chat-blocked="() => wall?.whisperBlocked ?? false" @open="openWhispers"/>
         </div>
       </template>
       <template #wall>
-        <WallToast v-if="toast && !immersive" :key="toast.id" :item="toast" @close="toast = undefined" @select="selectNotice(toast)"/>
+        <WallToast v-if="shownToast && !immersive" :key="shownToast.id" :item="shownToast" :grab="grabNotice" @close="toast = undefined" @select="selectNotice(shownToast)"/>
       </template>
     </WallView>
     <div class="app-notice-stack">

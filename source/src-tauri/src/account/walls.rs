@@ -336,7 +336,16 @@ impl Bridge {
 
     pub(crate) fn wall_command(&self, command: serde_json::Value) -> Result<(), &'static str> {
         let write = self.wall_writes.lock().unwrap();
-        let mut commands = self.registry(|walls| walls.command(&command))?;
+        let mut commands = self
+            .registry(|walls| walls.command(&command))
+            .map_err(|error| {
+                if error == "full" {
+                    if let Some(login) = command["login"].as_str() {
+                        self.notify_layout_refusal(login, false);
+                    }
+                }
+                error
+            })?;
         if command["kind"] != "swap" || commands.len() != 2 {
             for (wall, command) in commands {
                 self.wall_script(wall, crate::runtime::wall::dispatch(&command));
@@ -378,9 +387,21 @@ impl Bridge {
         durable.then_some(()).ok_or("uncertain")
     }
 
+    pub(crate) fn notify_layout_refusal(&self, login: &str, all_walls: bool) {
+        if let Some(wall) = self.registry(|walls| walls.layout_refusal_wall(all_walls)) {
+            self.wall_script(wall, super::registry::layout_refusal_script(login, false));
+        }
+    }
+
     pub(crate) fn grow_wall(&self, plugin: &str, login: &str) -> Result<(), &'static str> {
-        let ticket =
-            self.registry(|walls| walls.reserve_grow(plugin, login, std::time::Instant::now()))?;
+        let ticket = self
+            .registry(|walls| walls.reserve_grow(plugin, login, std::time::Instant::now()))
+            .map_err(|error| {
+                if error == "full" {
+                    self.notify_layout_refusal(login, true);
+                }
+                error
+            })?;
         let bridge = self.clone();
         let plugin = plugin.to_owned();
         let expiry = self.clone();
@@ -408,8 +429,8 @@ impl Bridge {
     }
 
     pub(super) fn confirm_wall_growth(&self, wall: u8, ticket: &str) {
-        if let Some(ticket) = ticket.strip_prefix("busy:") {
-            self.registry(|walls| walls.grow_busy(wall, ticket));
+        if let Some((ticket, retry)) = ConfirmGrow::refusal(ticket) {
+            self.registry(|walls| walls.refuse_prepared_grow(wall, ticket, retry));
             return;
         }
         let wall_time = std::time::SystemTime::now();

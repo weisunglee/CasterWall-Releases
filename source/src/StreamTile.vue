@@ -517,15 +517,22 @@ function submit() {
   .clip-heading .tile-action { width:16px; }
 }
 @container (max-width: 105px) {
-  .clip-heading :deep(.priority-identity) { min-width:0; }
+  .clip-heading :deep(.priority-identity) { min-width:16px; }
+}
+@container (width < 78px) {
+  .clip-heading { column-gap:0; }
 }
 @container (max-width: 74px) {
   .clip-marker { width:14px; height:16px; }
+  .clip-heading :deep(.priority-identity) { min-width:14px; }
 }
-@container (width < 80px) {
+@container (width < 96px) {
   .clip-heading .clip-browse { display:none; }
 }
-@container (width < 44px) {
+@container (width < 58px) {
   .clip-heading .tile-action { display:none; }
+}
+@container (width < 42px) {
+  .clip-heading :deep(.priority-identity) { display:none; }
 }
 </style>

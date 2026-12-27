@@ -15,6 +15,7 @@ export function parseChannel(value: string) {
 export interface TileAudio { volume: number; muted: boolean; previous: number }
 export interface SavedWall {
   largerSlot?: number
+  layoutLocked?: boolean
   locks?: number[]
   toolbarCollapsed?: boolean
   sidebarCollapsed?: boolean
@@ -171,16 +172,17 @@ export function restore(value?: Partial<SavedWall> | null, preset = false) {
   return {...wall, groups, channelAudio, legacyLargerSlot:legacyLargerSlot || wall.movedLargerSlot !== undefined,
     masterVolume:Number.isInteger(volume) && volume >= 1 && volume <= 100 ? volume : 100,
     toolbarCollapsed:value?.toolbarCollapsed === true,
+    layoutLocked:value?.layoutLocked === true,
     sidebarCollapsed:value?.sidebarCollapsed === true,
     chatHidden:value?.chatHidden === true,
     seconds:Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600 ? seconds : 30}
 }
 
-export function planGroup(slots: string[], layout: number, start: number, live: string[]) {
+export function planGroup(slots: string[], layout: number, start: number, live: string[], layoutLocked = false) {
   const pending = new Set(live.filter(login => login && parseChannel(channelUrl(login)) === login))
   const restored: number[] = []
   let minimum = layout
-  for (const [index, login] of slots.entries()) {
+  for (const [index, login] of (layoutLocked ? slots.slice(0,layout) : slots).entries()) {
     if (pending.delete(login) && index >= layout) {
       restored.push(index)
       minimum = index + 1
@@ -194,9 +196,9 @@ export function planGroup(slots: string[], layout: number, start: number, live: 
       const index = (start + offset) % size
       if (!slots[index]) free.push(index)
     }
-    if (free.length >= pending.size) {
-      for (const login of pending) additions.push({index: free[additions.length], login})
-      return {size, additions, restored, missing: 0}
+    if (layoutLocked || free.length >= pending.size) {
+      for (const login of [...pending].slice(0,free.length)) additions.push({index: free[additions.length], login})
+      return {size, additions, restored, missing: pending.size - additions.length}
     }
     if (size === 64) return {size:layout, additions, restored:[], missing:pending.size - free.length}
   }
@@ -237,9 +239,9 @@ export function restoreLargerSlot(count: number, slot: unknown) {
   return supportsLargerSlot(count) && typeof slot === 'number' && Number.isInteger(slot) && slot > 0 && slot <= count ? slot : undefined
 }
 
-export function vacantSlot(slots: readonly string[], layout: number, locks: ReadonlySet<number>, occupied = 0) {
+export function vacantSlot(slots: readonly string[], layout: number, locks: ReadonlySet<number>, occupied = 0, layoutLocked = false) {
   const index = slots.findIndex((login, index) => !login && index + 1 !== occupied && !locks.has(index + 1))
-  if (index < 0) return
+  if (index < 0 || (layoutLocked && index >= layout)) return
   const last = slots.reduce((last, login, index) => login ? index : last, index)
   return {index, layout:index < layout ? layout : layouts.find(size => size > Math.max(last, index))!}
 }

@@ -57,6 +57,7 @@ impl Loaded {
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Scene {
+    pub(crate) layout_locked: bool,
     pub(crate) ready: bool,
     pub(crate) load_cycle: u64,
     pub(crate) placement_revision: u64,
@@ -113,17 +114,25 @@ impl Scene {
         if self.patrol || self.channels.iter().any(|c| c == login) {
             return Err("full");
         }
+        self.vacant_position().ok_or("full")
+    }
+
+    fn vacant_position(&self) -> Option<usize> {
         self.places
             .iter()
-            .position(|p| p["login"] == "" && p["locked"] == false)
+            .position(|slot| slot["login"] == "" && slot["locked"] == false)
             .map(|i| i + 1)
-            .ok_or("full")
+    }
+
+    pub(crate) fn refuses_layout_add(&self) -> bool {
+        self.layout_locked && self.vacant_position().is_none()
     }
 
     pub(crate) fn can_grow(&self) -> bool {
-        self.places.iter().any(|slot| slot["locked"] == false)
-            && (self.places.len() + self.hidden.len() < crate::wall::SLOTS as usize
-                || self.places.iter().any(|slot| slot["login"] == ""))
+        self.vacant_position().is_some()
+            || (!self.layout_locked
+                && self.places.len() + self.hidden.len() < crate::wall::SLOTS as usize
+                && self.places.iter().any(|slot| slot["locked"] == false))
     }
 
     pub(crate) fn matches_grow(&self, position: u8, login: &str, visible: &[String]) -> bool {
@@ -134,6 +143,7 @@ impl Scene {
             .get(index)
             .is_some_and(|candidate| candidate == login)
             || visible.len() < self.places.len()
+            || (self.layout_locked && visible.len() != self.places.len())
             || visible
                 .iter()
                 .filter(|candidate| candidate.as_str() == login)

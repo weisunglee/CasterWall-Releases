@@ -1,7 +1,7 @@
 import { playerPreferences } from './player'
 
-export interface LiveChannel { login: string; name: string; avatar: string }
-interface Row extends LiveChannel { broadcaster_id: string; started_at?: string }
+export interface LiveChannel { broadcaster_id: string; login: string; name: string; avatar: string }
+interface Row extends LiveChannel { started_at?: string }
 interface Account { owner?: string | null; phase: string; data: { live: Row[] } | null }
 
 let context: AudioContext | undefined
@@ -65,7 +65,7 @@ export function liveAlerts(announce: (channels: LiveChannel[]) => void) {
       window.casterAccount?.('livealertdisabled')
       return
     }
-    announce(started.map(({ login, name, avatar }) => ({ login, name, avatar })))
+    announce(started.map(({ broadcaster_id, login, name, avatar }) => ({ broadcaster_id, login, name, avatar })))
     window.casterAccount?.('livealertemitted')
     if (playerPreferences.value.live_sound) chime()
   }

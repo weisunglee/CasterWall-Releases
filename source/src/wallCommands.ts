@@ -1,12 +1,15 @@
 import { onBeforeUnmount, onMounted, type ComputedRef, type Ref } from 'vue'
 import { slotBadges, zoomed, zoomRequest } from './playback'
-import { layouts, parseChannel } from './wall'
+import { layouts, parseChannel, vacantSlot } from './wall'
 
 export interface WallApi {
   mark: (plugin?:string, position?:number) => void
   ready: Ref<boolean>
   running: ComputedRef<boolean>
   layout: Ref<number>
+  clipSlot: ComputedRef<number>
+  layoutLocked: Ref<boolean>
+  layoutRefusal: (login: string, user?: boolean) => void
   slots: Ref<string[]>
   locks: Ref<Set<number>>
   positions: Ref<number[]>
@@ -23,12 +26,14 @@ export interface WallApi {
   cancelSwap: (ticket:number) => void
   replaceSwap: (ticket:number, index: number, login: string, revision: number, focus: boolean) => void
   swap: (from: number, to: number) => void
+  makeLarger: (slot: number) => void
+  restoreLarger: () => void
   focusForZoom: (slot: number) => void
   focusAdded: (slot: number) => void
   set: (index: number, login: string) => void
 }
 
-type WallCommand = { kind: 'badges' } | { kind: 'add'; vacant?:boolean; plugin?:string; login: string; slot: number | null } | { kind: 'preparegrow'; login:string; plugin:string; ticket:string } | { kind: 'growresult'; plugin:string | null; ticket:string; expires:number | null } | { kind: 'growcommitted'; ticket:string; committed:boolean } | { kind: 'remove'; slot: number; expected?:string } | { kind: 'layout'; number: number } | { kind: 'volume'; slot: number; percent: number } | { kind: 'zoom' | 'focus'; slot: number } | { kind: 'unzoom' } | { kind:'prepareswap'; ticket:number; slot:number; expected:string } | { kind:'cancelswap'; ticket:number } | { kind: 'replaceswap'; ticket:number; slot:number; login:string; expected:string; revision:number; focus:boolean } | { kind: 'swap'; from: number; to: number }
+type WallCommand = { kind: 'layoutrefused'; login: string; user?: boolean } | { kind: 'badges' } | { kind: 'add'; vacant?:boolean; plugin?:string; login: string; slot: number | null } | { kind: 'preparegrow'; login:string; plugin:string; ticket:string } | { kind: 'growresult'; plugin:string | null; ticket:string; expires:number | null } | { kind: 'growcommitted'; ticket:string; committed:boolean } | { kind: 'remove'; slot: number; expected?:string } | { kind: 'layout'; number: number } | { kind: 'volume'; slot: number; percent: number } | { kind: 'zoom'; slot: number; fill?: boolean } | { kind: 'focus' | 'larger'; slot: number } | { kind: 'unzoom' } | { kind: 'restore' } | { kind:'prepareswap'; ticket:number; slot:number; expected:string } | { kind:'cancelswap'; ticket:number } | { kind: 'replaceswap'; ticket:number; slot:number; login:string; expected:string; revision:number; focus:boolean } | { kind: 'swap'; from: number; to: number }
 
 export function useWallCommands(wall: WallApi) {
   let badgeTimer = 0
@@ -40,6 +45,7 @@ export function useWallCommands(wall: WallApi) {
       badgeTimer = window.setTimeout(() => { slotBadges.value = false }, 3000)
       return
     }
+    if (command.kind === 'layoutrefused') return wall.layoutRefusal(command.login, command.user)
     if (command.kind === 'preparegrow') return wall.prepareGrow(command.login, command.plugin, command.ticket)
     if (command.kind === 'growcommitted') return wall.commitGrow(command.ticket, command.committed)
     if (command.kind === 'growresult') return wall.approveGrow(command.ticket, command.plugin, command.expires)
@@ -54,9 +60,13 @@ export function useWallCommands(wall: WallApi) {
       if (layouts[command.number - 1]) wall.resize(layouts[command.number - 1])
       return
     }
-    if (command.kind === 'unzoom') {
+    if (command.kind === 'unzoom' || command.kind === 'restore') {
       zoomRequest.value = undefined
       zoomed.value = undefined
+      if (command.kind === 'restore') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+        if (!wall.running.value) wall.restoreLarger()
+      }
       return
     }
     if (wall.running.value) return
@@ -73,9 +83,14 @@ export function useWallCommands(wall: WallApi) {
     }
     const index = command.slot! - 1
     if (!Number.isInteger(index) || index < 0 || index >= wall.layout.value) return
+    if (command.kind === 'larger') return wall.makeLarger(command.slot)
     if (command.kind === 'zoom') {
-      if (wall.focusedId.value === wall.positions.value.indexOf(command.slot)) zoomRequest.value = { slot: command.slot }
-      else wall.focusForZoom(command.slot)
+      if (command.fill && !wall.slots.value[index]) return
+      if (wall.focusedId.value !== wall.positions.value.indexOf(command.slot)) {
+        wall.focusForZoom(command.slot)
+        if (!command.fill) return
+      }
+      zoomRequest.value = { slot: command.slot }
       return
     }
     if (command.kind !== 'volume' && wall.locks.value.has(command.slot!)) return
@@ -85,12 +100,18 @@ export function useWallCommands(wall: WallApi) {
     }
     if (command.kind === 'add') {
       if (!command.login || parseChannel('https://www.twitch.tv/' + command.login) !== command.login) return
+      let placement = index
       if (command.vacant) {
         if (wall.slots.value[index] || wall.slots.value.includes(command.login)) return
-        wall.mark(command.plugin, index + 1)
+        if (wall.layoutLocked.value && wall.clipSlot.value === index + 1) {
+          const vacancy = vacantSlot(wall.slots.value, wall.layout.value, wall.locks.value, wall.clipSlot.value, true)
+          if (!vacancy) return wall.layoutRefusal(command.login)
+          placement = vacancy.index
+        }
+        wall.mark(command.plugin, placement + 1)
       }
-      wall.set(index, command.login)
-      wall.focusAdded(index + 1)
+      wall.set(placement, command.login)
+      wall.focusAdded(placement + 1)
       return
     }
     if (command.kind !== 'volume' || !Number.isFinite(command.percent) || command.percent < 0 || command.percent > 100) return

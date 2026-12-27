@@ -52,19 +52,23 @@ export function useChannelLinks(wall: Readonly<Ref<HTMLElement | null>>, locked:
     event.preventDefault()
     place(slot, readChannel(event.clipboardData))
   }
-  function preview(element: Element, followed = false, timed = true) {
+  function preview(element: Element, followed = false, timed = true, slotOnly = false) {
     clear()
     if (local && !followed) return
     target.value = slotAt(element)
-    background.value = element === wall.value && available() && !zoomed.value
+    background.value = !slotOnly && element === wall.value && available() && !zoomed.value
     if (timed && (target.value || background.value)) timer = window.setTimeout(clear, 1200)
   }
   function commit(login: () => string) {
     const slot = target.value
     const addToWall = background.value && canAdd()
     clear()
-    if (slot && !locked(slot)) place(slot, login())
-    else if (addToWall) add(login())
+    if (slot && !locked(slot)) {
+      place(slot, login())
+      return true
+    }
+    if (addToWall) add(login())
+    return false
   }
   function drag(event: DragEvent) {
     const element = event.target

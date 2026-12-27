@@ -59,6 +59,12 @@ struct Group {
 pub struct Wall {
     #[serde(
         default,
+        rename = "layoutLocked",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) layout_locked: bool,
+    #[serde(
+        default,
         rename = "largerSlot",
         deserialize_with = "read_larger_slot",
         skip_serializing_if = "Option::is_none"
@@ -204,10 +210,22 @@ pub(crate) fn clear_larger_slots(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) const LAYOUT_LOCKS_FILE: &str = "layout-locks.json";
+
+fn read_layout_locks(dir: &Path) -> BTreeSet<u8> {
+    crate::settings::read(&dir.join(LAYOUT_LOCKS_FILE)).unwrap_or_default()
+}
+
+pub(crate) fn owns_layout_locks(file: &Path) -> bool {
+    crate::settings::read::<BTreeSet<u8>>(file)
+        .is_some_and(|numbers| numbers.iter().all(|number| (1..=8).contains(number)))
+}
+
 impl Wall {
     pub(crate) fn compatible(&self) -> Self {
         let mut wall = self.clone();
         wall.larger_slot = None;
+        wall.layout_locked = false;
         for preset in &mut wall.groups {
             preset.larger_slot = None;
             preset.audio_slot = None;
@@ -268,6 +286,7 @@ impl Wall {
     }
 
     fn restore_sidecars(&mut self, dir: &Path, number: u8) {
+        self.layout_locked = read_layout_locks(dir).contains(&number);
         self.restore_patrol_audio(dir, number);
         self.larger_slot = None;
         for preset in &mut self.groups {
@@ -296,6 +315,17 @@ impl Wall {
     }
 
     fn store_sidecars(&self, dir: &Path, number: u8) {
+        let mut locked = read_layout_locks(dir);
+        let changed = if self.layout_locked {
+            locked.insert(number)
+        } else {
+            locked.remove(&number)
+        };
+        if changed {
+            if let Err(error) = crate::settings::write(&dir.join(LAYOUT_LOCKS_FILE), &locked) {
+                eprintln!("Could not save layout lock for wall {number}: {error}");
+            }
+        }
         self.store_patrol_audio(dir, number);
         let file = larger_slot_file(dir, number);
         let slot = self
@@ -458,6 +488,7 @@ impl Default for Wall {
     fn default() -> Self {
         Self {
             larger_slot: None,
+            layout_locked: false,
             name: String::new(),
             layout: 4,
             urls: vec![String::new(); 64],
@@ -478,7 +509,7 @@ impl Default for Wall {
 
 impl Wall {
     pub(crate) fn diagnostic_settings(&self) -> serde_json::Value {
-        serde_json::json!({"layout":self.layout,"chat_hidden":self.chat_hidden,
+        serde_json::json!({"layout":self.layout,"layout_locked":self.layout_locked,"chat_hidden":self.chat_hidden,
             "toolbar_collapsed":self.toolbar_collapsed,"sidebar_collapsed":self.sidebar_collapsed,
             "master_muted":self.master_muted,"master_volume":self.master_volume,"patrol_seconds":self.seconds,
             "channel_locks":self.locks,"slot_audio":self.audio,"preset_count":self.groups.len(),

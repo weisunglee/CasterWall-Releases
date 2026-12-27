@@ -303,7 +303,7 @@ pub(super) fn route(
     let locate = |slot: &serde_json::Value| locate_slot(counts, slot);
     let mut local = command.clone();
     match command["kind"].as_str() {
-        Some("badges" | "unzoom") => counts
+        Some("badges" | "unzoom" | "restore") => counts
             .iter()
             .map(|&(wall, _)| (wall, command.clone()))
             .collect(),
@@ -581,6 +581,12 @@ struct Text {
     status: String,
 }
 
+pub(super) fn layout_refusal_script(login: &str, user: bool) -> String {
+    crate::runtime::wall::dispatch(
+        &serde_json::json!({"kind":"layoutrefused","login":login,"user":user}),
+    )
+}
+
 pub(super) fn notice_script(text: &str, status: &str) -> String {
     let detail = serde_json::json!({"text": text, "status": status});
     format!("window.dispatchEvent(new CustomEvent('cw-wall-notice',{{detail:{detail}}}));")
@@ -630,11 +636,16 @@ pub(super) struct ConfirmGrow {
 impl ConfirmGrow {
     pub(super) fn parse(key: &str, body: &str) -> Option<Self> {
         let request: Self = serde_json::from_str(body).ok()?;
-        let ticket = request
-            .confirm_grow
-            .strip_prefix("busy:")
-            .unwrap_or(&request.confirm_grow);
+        let ticket = Self::refusal(&request.confirm_grow)
+            .map_or(request.confirm_grow.as_str(), |(ticket, _)| ticket);
         (request.key == key && ticket.parse::<u64>().is_ok()).then_some(request)
+    }
+
+    pub(super) fn refusal(reply: &str) -> Option<(&str, bool)> {
+        reply
+            .strip_prefix("busy:")
+            .map(|ticket| (ticket, true))
+            .or_else(|| reply.strip_prefix("full:").map(|ticket| (ticket, false)))
     }
 }
 
@@ -1082,7 +1093,9 @@ impl Registry {
         let state = self.locks.entry(wall).or_default();
         if let Some(saved) = saved {
             state.slots.clone_from(&saved.locks);
-            self.scenes.entry(wall).or_default().hidden = saved.hidden_channels();
+            let scene = self.scenes.entry(wall).or_default();
+            scene.hidden = saved.hidden_channels();
+            scene.layout_locked = saved.layout_locked;
         }
         self.scenes
             .entry(wall)
@@ -1474,6 +1487,10 @@ impl Registry {
             if patrol
                 || !restored
                 || proposed.len() != slots.len()
+                || self
+                    .scenes
+                    .get(&wall)
+                    .is_none_or(|scene| scene.layout_locked != state.layout_locked)
                 || proposed.sequence().get(index) != slots.sequence().get(index)
                 || !self.validate_grow(plugin, ticket, wall, position, &slots, Instant::now())
                 || !persist(state)
@@ -1549,6 +1566,18 @@ impl Registry {
         })
     }
 
+    pub(super) fn layout_refusal_wall(&self, all_walls: bool) -> Option<u8> {
+        self.scenes
+            .iter()
+            .find(|(wall, scene)| {
+                (all_walls || **wall == MAIN)
+                    && scene.ready
+                    && !scene.patrolling()
+                    && scene.refuses_layout_add()
+            })
+            .map(|(&wall, _)| wall)
+    }
+
     pub(super) fn reserve_grow(
         &mut self,
         plugin: &str,
@@ -1621,8 +1650,8 @@ impl Registry {
         self.reject_grows(false, |request| request.wall == wall);
     }
 
-    pub(super) fn grow_busy(&mut self, wall: u8, ticket: &str) {
-        self.reject_grows(true, |request| {
+    pub(super) fn refuse_prepared_grow(&mut self, wall: u8, ticket: &str, retry: bool) {
+        self.reject_grows(retry, |request| {
             request.wall == wall && request.ticket == ticket && request.phase == GrowPhase::Prepared
         });
     }
@@ -1720,6 +1749,22 @@ impl Registry {
             return Err("unavailable");
         }
         let counts = self.counts();
+        if command["kind"] == "layout"
+            && self
+                .scenes
+                .get(&MAIN)
+                .is_some_and(|scene| scene.layout_locked)
+        {
+            return Err("locked");
+        }
+        if command["kind"] == "add"
+            && command["slot"].is_null()
+            && self.scenes.get(&MAIN).is_some_and(|scene| {
+                scene.ready && !scene.patrolling() && scene.refuses_layout_add()
+            })
+        {
+            return Err("full");
+        }
         if command["kind"] != "swap" {
             let routed = route(&counts, command);
             if self
@@ -1947,6 +1992,19 @@ impl Registry {
         {
             return None;
         }
+        if crate::chat::valid_login(login)
+            && self.chat_channel_state(wall, login) == (false, false)
+            && !self.quitting
+            && self
+                .scenes
+                .get(&wall)
+                .is_some_and(Scene::refuses_layout_add)
+        {
+            return Some(vec![Action::Script(
+                wall,
+                layout_refusal_script(login, true),
+            )]);
+        }
         let actions = self.add_chat_channel(wall, login);
         if !actions.is_empty() {
             self.pending_adds.insert(wall, (started, login.to_owned()));
@@ -2138,7 +2196,7 @@ impl Registry {
                         "number":number,
                         "channels":scene.channels(),
                         "patrol":scene.patrolling(),
-                        "full":self.full_walls.contains(&number)
+                        "full":self.full_walls.contains(&number) && !scene.layout_locked
                     })
                 })
             })

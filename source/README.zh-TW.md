@@ -1,1 +1,1 @@
-這份原始碼對應 CasterWall 0.7.9。
+這份原始碼對應 CasterWall 0.7.10。

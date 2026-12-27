@@ -16,7 +16,7 @@ import StreamTile from './StreamTile.vue'
 import { browseChatLink, clipChannelLogin, clipSlug, type WallClip } from './chatLinks'
 import { largerSlotLayout } from './largerSlot'
 import { largerQualitySlot, slotBase, zoomed, zoomRequest } from './playback'
-import { onceStatus } from './notifications'
+import { layoutLockStatus, pluginLayoutLockStatus, onceStatus } from './notifications'
 import { chatPreferencesReady, preferences, savePreferences } from './chatPreferences'
 import ChatTabs from './ChatTabs.vue'
 import { useSharedChat } from './sharedChat'
@@ -41,6 +41,8 @@ import { Square } from 'pulsoicon-vue/icons/square'
 import { masterMuted, masterVolume, playerAvailable, playerPreferences, toggleSelectionPreference, wallBinding } from './player'
 import { useWallCommands } from './wallCommands'
 import MasterVolume from './MasterVolume.vue'
+import { Lock } from 'pulsoicon-vue/icons/lock'
+import { LockOpen } from 'pulsoicon-vue/icons/lock-open'
 import { CircleStop } from 'pulsoicon-vue/icons/circle-stop'
 import { X } from 'pulsoicon-vue/icons/x'
 import { Volume2 } from 'pulsoicon-vue/icons/volume-2'
@@ -111,6 +113,8 @@ const initial = (() => {
   try { return restore(desktop ? window.casterInitialWall : JSON.parse(localStorage.getItem(storageKey) || 'null')) }
   catch { return restore() }
 })()
+const layoutLocked = ref(initial.layoutLocked)
+const layoutLockLabel = computed(() => layoutLocked.value ? t('Unlock layout') : t('Lock layout'))
 const drawer = ref<InstanceType<typeof PatrolDrawer>>()
 const patrolOpen = ref<HTMLButtonElement>()
 const patrolPause = ref<HTMLButtonElement>()
@@ -182,9 +186,11 @@ function openWallClip(event: Event) {
   const browse = () => browseChatLink(request.login, request.url)
   if (!ready.value || !playerAvailable.value || !playerPreferences.value.native || running.value || refuseEdit()) return browse()
   const current = clip.value
-  const target = current ? {index:clipSlot.value - 1, layout:layout.value} : vacantSlot(slots.value, layout.value, locks.value)
+  const vacancy = vacantSlot(slots.value, layout.value, locks.value, clipSlot.value, layoutLocked.value)
+  const target = current ? {index:clipSlot.value - 1, layout:layout.value} : vacancy
   if (!target || (!current && allLocked.value)) {
-    notify(allLocked.value ? t('All stream slots are locked.') : t('All 64 slots are in use.'))
+    if (allLocked.value && layoutLocked.value) layoutRefusal()
+    else if (!layoutLocked.value) notify(allLocked.value ? t('All stream slots are locked.') : t('All 64 slots are in use.'))
     return browse()
   }
   const restore = current?.restore ?? (target.layout > layout.value ? layout.value : undefined)
@@ -503,6 +509,7 @@ function externalChat() {
   chat.popOut()
 }
 const allLocked = computed(() => slots.value.slice(0,layout.value).every((_,i) => locks.value.has(i + 1)))
+const lockedLayoutFull = computed(() => layoutLocked.value && !vacantSlot(slots.value, layout.value, locks.value, clipSlot.value, true))
 const activeCount = computed(() => occupiedSlots.value.slice(0,layout.value).filter(Boolean).length)
 let streamClosureId = 0
 const pendingStreamClosures = new Map<number, (replacingEditor: boolean) => void>()
@@ -1042,7 +1049,7 @@ watch(wallElement, (element, _, cleanup) => {
 })
 const smallerLayout = computed(() => {
   const wall = wallElement.value
-  if (!wall) return undefined
+  if (!wall || layoutLocked.value) return undefined
   const gap = parseFloat(getComputedStyle(wall).columnGap) || 0
   const {width, height} = wallSize.value
   return layouts.slice().reverse().find(count => {
@@ -1064,8 +1071,14 @@ function notifyHiddenLock(size: number) {
     notify(t('A locked channel is hidden by the smaller layout.'))
   }
 }
+function toggleLayoutLock() {
+  if (refuseEdit() || leasedPlacement.value) return
+  if (clip.value) clip.value.restore = undefined
+  layoutLocked.value = !layoutLocked.value
+  saveWall()
+}
 function resizeWall(size: number) {
-  if (refuseEdit()) return
+  if (layoutLocked.value || refuseEdit()) return
   notifyHiddenLock(size)
   const from = audioSlot.value
   const id = from && positions.value.indexOf(from)
@@ -1093,6 +1106,7 @@ function hydrate() {
   if (window.casterInitialWall === undefined) return
   const saved = restore(window.casterInitialWall)
   lastAudio = savedAudio = snapshotAudio(saved.channelAudio)
+  layoutLocked.value = saved.layoutLocked
   patrol.hydrate(saved)
   restoredAt = changedAt[0]
   void nextTick(recoverRaids)
@@ -1287,7 +1301,7 @@ function receiveMovePlace(event: Event) {
     if (playerPreferences.value.audio_follows_selection) focusAddedSlot(existing + 1)
     return window.casterMoveSlot?.({phase:'finish',token,slot:existing + 1})
   }
-  const target = slot ? {index:slot - 1, layout:layout.value} : choosePosition(login, true)
+  const target = slot ? {index:slot - 1, layout:layout.value} : choosePosition(login, !layoutLocked.value)
   if (!target) return reject()
   saveWall()
   const {index, layout:size} = target
@@ -1416,7 +1430,7 @@ let lastSaved = encodeWall(savedWall())
 let lastVisible = initial.slots.slice(0,initial.layout).join(',')
 function savedWall(): SavedWall {
   const state = patrol.saved()
-  return {...state, layout:clip.value?.restore ?? state.layout, masterVolume:masterVolume.value, toolbarCollapsed:compact.value, sidebarCollapsed:!expanded.value, chatHidden:chatHidden.value}
+  return {...state, layoutLocked:layoutLocked.value || undefined, layout:clip.value?.restore ?? state.layout, masterVolume:masterVolume.value, toolbarCollapsed:compact.value, sidebarCollapsed:!expanded.value, chatHidden:chatHidden.value}
 }
 function encodeWall(state: SavedWall) {
   return JSON.stringify(desktop ? {...state, channelAudio: undefined} : state)
@@ -1479,31 +1493,40 @@ const guestChannels = computed(() => {
 function placement(id:string,index:number) {
   if (running.value || !ready.value || index < 0 || index >= layout.value) return
   const live = sidebar?.liveLogins(id)
-  if (live) return planGroup(occupiedSlots.value,layout.value,index,live)
+  if (live) return planGroup(occupiedSlots.value,layout.value,index,live,layoutLocked.value)
 }
 function addStreams(item: DragItem, dropIndex?: number) {
   if (refuseEdit()) return
   if (running.value) return notify(t('Stop patrol before placing groups or channels.'))
   if (!ready.value || item.type === 'tile') return
   if (dropIndex !== undefined && locks.value.has(dropIndex + 1)) return
-  if (allLocked.value) return notify(t('All stream slots are locked.'))
+  if (allLocked.value) return layoutLocked.value ? layoutRefusal() : notify(t('All stream slots are locked.'))
   const index = dropIndex ?? 0
-  const plan = item.type === 'group' ? placement(item.id,index) : planGroup(occupiedSlots.value,layout.value,index,[item.channel.login])
+  const plan = item.type === 'group' ? placement(item.id,index) : planGroup(occupiedSlots.value,layout.value,index,[item.channel.login],layoutLocked.value)
   if (!plan) return
-  if (plan.missing === 1) return notify(t('The wall holds 64 slots and 1 more is needed. No channel was added.'))
-  if (plan.missing) return notify(t('The wall holds 64 slots and {a} more are needed. No channel was added.', { a: plan.missing }))
+  if (layoutLocked.value && plan.missing) {
+    layoutRefusal(item.type === 'group' ? plan.missing : item.channel.login)
+    if (!plan.additions.length) return
+  }
+  if (!layoutLocked.value && plan.missing === 1) return notify(t('The wall holds 64 slots and 1 more is needed. No channel was added.'))
+  if (!layoutLocked.value && plan.missing) return notify(t('The wall holds 64 slots and {a} more are needed. No channel was added.', { a: plan.missing }))
   if (!plan.additions.length && !plan.restored.length) return notify(item.type === 'group' ? t('No streams to add. Members are already on the stream wall or offline.') : t('This channel is already on the stream wall.'))
   layout.value = plan.size
   for (const addition of plan.additions) setSlot(addition.index,addition.login)
   followAddedStreams(plan.additions, item.type === 'group' && dropIndex !== undefined ? 'droppedGroup' : 'added')
 }
-const { grabbing, ghost, position, target, groupTarget, grab, nativeGrab, nativeDragging, cancel } = useChannelDrag(index => locks.value.has(index + 1), (index, item, group) => {
+const { grabbing, ghost, position, target, groupTarget, grab, nativeGrab, nativeDragging, cancel } = useChannelDrag(index => locks.value.has(index + 1), (index, item, group, slotOnly) => {
   if (locks.value.has(index + 1)) return
   if (group) {
     if (item.type !== 'tile' || item.source !== clipSlot.value - 1) sidebar?.drop(group,item)
     return
   }
-  if (item.type === 'channel') return commitLink(() => item.channel.login)
+  if (item.type === 'channel') {
+    if (slotOnly && refuseEdit()) return
+    const placed = commitLink(() => item.channel.login)
+    if (slotOnly && placed) wallElement.value?.focus({preventScroll:true})
+    return placed
+  }
   if (index < 0) return
   if (item.type === 'group') return addStreams(item,index)
   const { source, login } = item
@@ -1513,8 +1536,8 @@ const { grabbing, ghost, position, target, groupTarget, grab, nativeGrab, native
   }
   if (running.value || index >= layout.value || parseChannel('https://www.twitch.tv/' + login) !== login) return
   if (source < layout.value && source !== index && slots.value[source] === login) swapSlots(source, index)
-}, (hit, item) => {
-  if (hit && item?.type === 'channel') previewLink(hit, true, false)
+}, (hit, item, slotOnly) => {
+  if (hit && item?.type === 'channel') previewLink(hit, true, false, slotOnly)
   else clearLink()
 })
 function selectTileSurface(slot: number, count: number) {
@@ -1563,7 +1586,7 @@ const { target: linkTarget, background: linkBackground, paste: pasteLink, previe
       if (positions.value[focusedId.value ?? -1] !== slot) focusAddedSlot(slot)
     }
     if (document.activeElement?.matches('.tile h2, .tile video, .link-paste textarea')) wallElement.value?.focus({preventScroll:true})
-  }, () => !allLocked.value && slots.value.includes(''), login => {
+  }, () => layoutLocked.value || (!allLocked.value && slots.value.includes('')), login => {
     if (!login) return notify(t('Enter a valid Twitch channel URL.'))
     choose(login)
   }, (slot, token) => window.casterMoveSlot?.({phase:'drop',slot,token}))
@@ -1758,27 +1781,36 @@ function grabTile(event: PointerEvent | DragEvent, index: number) {
   if (event instanceof DragEvent) nativeGrab(event,item)
   else grab(event,item)
 }
-function choosePosition(login: string, quiet = false) {
+function layoutRefusal(rejected?: string | number, plugin = false) {
+  const text = rejected === undefined || allLocked.value ? t('All stream slots are locked.')
+    : plugin ? t('The layout is locked. Plugin requests could not add streams.')
+    : rejected === 1 ? t('The layout is locked. 1 stream was not added.') : typeof rejected === 'number'
+    ? t('The layout is locked. {a} streams were not added.', { a: rejected })
+    : t('The layout is locked. No empty slots. Could not add “{a}”.', { a: channelTitle(rejected) })
+  void nextTick(() => notify(text, {status:plugin ? pluginLayoutLockStatus : layoutLockStatus}))
+}
+
+function choosePosition(login: string, quiet = false, plugin = false) {
   if (running.value) {
     if (!quiet) notify(t('Stop patrol before editing the layout.'))
     return
   }
   if (!ready.value || !login || parseChannel('https://www.twitch.tv/' + login) !== login) return
   if (allLocked.value) {
-    if (!quiet) notify(t('All stream slots are locked.'))
+    if (!quiet) layoutLocked.value ? layoutRefusal(undefined, plugin) : notify(t('All stream slots are locked.'))
     return
   }
-  const target = vacantSlot(slots.value, layout.value, locks.value, clipSlot.value)
+  const target = vacantSlot(slots.value, layout.value, locks.value, clipSlot.value, layoutLocked.value)
   if (!target) {
-    if (!quiet) notify(t('All 64 slots are in use.'))
+    if (!quiet) layoutLocked.value ? layoutRefusal(login, plugin) : notify(t('All 64 slots are in use.'))
     return
   }
   return target
 }
 
-function choose(login: string, followChat = true) {
+function choose(login: string, followChat = true, plugin = false) {
   if (refuseEdit()) return
-  const target = choosePosition(login)
+  const target = choosePosition(login, false, plugin)
   if (!target) return
   layout.value = target.layout
   if (followChat) placeStream(target.index, login)
@@ -1791,7 +1823,7 @@ function cancelGrow() {
   leasedPlacement.value = undefined
 }
 onBeforeUnmount(cancelGrow)
-watch([layout, slots, savedSlots, locks, running], () => {
+watch([layout, layoutLocked, slots, savedSlots, locks, running], () => {
   if (!grow) return
   const applied = !!leasedPlacement.value
   cancelGrow()
@@ -1814,8 +1846,11 @@ function prepareGrow(login: string, plugin: string, ticket: string) {
     return
   }
   if (slots.value.includes(login) || !window.casterSaveWall) return
-  const target = choosePosition(login, true)
-  if (!target) return
+  const target = choosePosition(login, !layoutLocked.value, true)
+  if (!target) {
+    if (layoutLocked.value) window.casterConfirmGrow?.('full:' + ticket)
+    return
+  }
   grow = {login, plugin, ticket, ...target}
   growTimer = window.setTimeout(() => {
     cancelGrow()
@@ -1872,7 +1907,10 @@ function finishGrow(ticket: string, committed: boolean) {
   saveWall()
 }
 useWallCommands({ mark:(plugin, position) => markChange(plugin && position ? {placement:{plugin,position}} : 'plugin'), ready, running, layout, slots, locks, positions, setTileVolume: patrol.setTileVolume, focusedId, resize: resizeWall, select: selectStream,
-  choose: login => choose(login, false),
+  choose: login => choose(login, false, true),
+  layoutRefusal: (login, user) => { if (layoutLocked.value) layoutRefusal(login, !user) },
+  layoutLocked, clipSlot,
+  makeLarger, restoreLarger,
   prepareGrow, approveGrow, commitGrow: finishGrow,
   refuseEdit, prepareSwap, cancelSwap, replaceSwap: applyCommittedSwap, swap: swapSlots, focusForZoom, focusAdded: slot => focusAddedSlot(slot, 'command'), set: (index, login) => {
     const previous = setSlot(index, login)
@@ -1908,6 +1946,16 @@ function toggleLargerSlot(slot: number) {
   markChange('menu')
   resizeLargerSlot(slot)
 }
+function makeLarger(slot: number) {
+  if (!canUseLargerSlot.value || !slots.value[slot - 1]) return
+  zoomRequest.value = undefined
+  zoomed.value = undefined
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  if (largerSlot.value !== slot) resizeLargerSlot(slot)
+}
+function restoreLarger() {
+  if (largerSlot.value) resizeLargerSlot(largerSlot.value)
+}
 function canEnlargeSelection(slot: number) {
   return candidateNavigation.value && slot > 0 && slot <= layout.value && !!slots.value[slot - 1] &&
     !(slot === 1 && largerSlot.value) && !pendingWrite && !grabbing.value && !document.fullscreenElement
@@ -1939,7 +1987,7 @@ const whisperBlocked = computed(() => liveChat.value?.whisperBlocked ?? false)
 function openWhisper(login: string, recipient: string) {
   return !guest.value && chatLogin.value === login && (liveChat.value?.openWhisper(login, recipient) ?? false)
 }
-defineExpose({ session, choose, visibleLogins, identityLogins, guest, chatLogin, openWhisper, whisperBlocked })
+defineExpose({ grab, session, choose, visibleLogins, identityLogins, guest, chatLogin, openWhisper, whisperBlocked })
 const canRenameWall = () => !!window.casterRenameWall
 
 </script>
@@ -1968,9 +2016,14 @@ const canRenameWall = () => !!window.casterRenameWall
       <button :aria-label="t('Stop patrol')" :title="t('Stop patrol')" @click="patrol.stop(); focusPatrol()"><Square :size="16"/></button>
     </div>
     <template v-else>
-    <nav :aria-label="t('Stream wall layouts')"><button v-for="n in layouts" :key="n" type="button"
-      :aria-label="layoutName(n)" :title="layoutName(n)" :aria-pressed="layout === n" @click="resizeWall(n)" :disabled="!ready">
+    <nav :aria-label="t('Stream wall layouts')">
+    <div class="layout-numbers"><button v-for="n in layouts" :key="n" type="button"
+      :aria-label="layoutName(n)" :title="layoutName(n)" :aria-pressed="layout === n" @click="resizeWall(n)" :disabled="!ready || layoutLocked">
       <span aria-hidden="true" class="layout-glyph" :class="'layout-' + n" :style="{'--cols': columns[layouts.indexOf(n)]}"><i v-for="i in n" :key="i"></i></span>{{ n }}
+    </button></div>
+    <button type="button" class="layout-lock" :aria-label="layoutLockLabel" :title="layoutLockLabel"
+      :aria-pressed="layoutLocked" :disabled="!ready || !!leasedPlacement" @click="toggleLayoutLock">
+      <component :is="layoutLocked ? Lock : LockOpen" :size="16" aria-hidden="true"/>
     </button></nav>
     <p>{{ activeCount }} / {{ layout }}</p>
     </template>
@@ -1988,7 +2041,7 @@ const canRenameWall = () => !!window.casterRenameWall
 
   <div class="wall-row" :class="{'zoom-chat':zoomChat}">
   <div v-if="supportedSource && ready" ref="wallElement" class="wall" role="region" :aria-label="wallName(currentWallNumber)" tabindex="-1" @pointerdown.capture="running && !playerPreferences.audio_follows_selection && touchPatrolAudio()" @keydown.capture="navigateWall" @compositionstart.capture="composing = true; finishVolumeShortcut()" @compositionend.capture="composing = false" @focusout="composing = false; finishVolumeShortcut(); clearCandidateOnFocusOut($event)"
-    @paste="($event.target !== wallElement || !navigatingFromBlank) && pasteLink($event)" :class="['layout-' + displayLayout, {'larger-grid':largerGrid, dragging:linkTarget || linkBackground, 'wall-link-target':linkBackground && !allLocked && slots.includes('')}]" :style="{'--cols': largerGrid?.columns ?? cols, '--larger-rows': largerGrid?.rows}">
+    @paste="($event.target !== wallElement || !navigatingFromBlank) && pasteLink($event)" :class="['layout-' + displayLayout, {'larger-grid':largerGrid, dragging:linkTarget || linkBackground, 'wall-link-target':linkBackground && !allLocked && !lockedLayoutFull && slots.includes('')}]" :style="{'--cols': largerGrid?.columns ?? cols, '--larger-rows': largerGrid?.rows}">
   <StreamTile v-for="{slot,id,login,audio:volume} in tiles" :key="id" :data-player-id="id" :manual="manual[slot-1] ?? ''"
     :clip="clip?.id === id ? clip.request : undefined" :clip-version="clip?.id === id ? clip.version : undefined" :clip-muted="clipMuted" :clip-channel="clipTitle" :clip-title="clipHeadingTitle" :clip-avatar="clipAvatar" @close-clip="closeClip()"
     :focused="focusedId === id" @failed="failed => failed ? failedPlayers.set(id,login) : failedPlayers.delete(id)" @volume="patrol.setPatrolVolume(slot,$event)" :focus-mute="slotAudioMute(slot)" @toggle-focus-audio="toggleSlotAudio(slot,$event)" @select="selectTileSurface(slot, $event)"
@@ -2003,7 +2056,7 @@ const canRenameWall = () => !!window.casterRenameWall
     :smaller-layout="running ? undefined : smallerLayout" @move="grabTile($event,slot-1)" @native-move="grabTile($event,slot-1)" @reduce="markChange('menu'); reduceLayout()" @menu-change="markChange('menu')"
     @video-click="(count, tile) => videoClick(slot, count, tile)" @follow="followHeading(slot)" @chat="openChat(slot)" @notify="notify"
     :class="{focused:running && slotAudioMute(slot) === false, candidate:slot && candidate === slot, 'link-target':slot && !locks.has(slot) && linkTarget === slot, 'drop-target':slot && !locks.has(slot) && !running && (ghost?.type === 'group' ? highlights.has(slot-1) : ghost?.type === 'tile' && target === slot-1), parked:!slot}"/>
-  <span v-if="linkBackground" v-place-wall-drop="wallSize" class="channel-drop-label wall-drop-label" :class="{muted:allLocked || !slots.includes('')}">{{ allLocked ? t('All stream slots are locked.') : slots.includes('') ? t('Add as new slot') : t('All 64 slots are in use.') }}</span>
+  <span v-if="linkBackground" v-place-wall-drop="wallSize" class="channel-drop-label wall-drop-label" :class="{muted:allLocked || lockedLayoutFull || !slots.includes('')}">{{ allLocked ? t('All stream slots are locked.') : lockedLayoutFull ? t('The layout is locked.') : slots.includes('') ? t('Add as new slot') : t('All 64 slots are in use.') }}</span>
   <slot name="wall"/>
   <div ref="hintElement" class="shortcut-hint" :class="{visible:hintVisible, zoomed, off:shortcutHint && 'enabled' in shortcutHint && !shortcutHint.enabled}" aria-hidden="true">
     <component :is="hintIcon" :size="18"/>

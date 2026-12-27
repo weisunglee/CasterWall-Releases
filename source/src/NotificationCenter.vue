@@ -1,15 +1,36 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { Bell } from 'pulsoicon-vue/icons/bell'
 import { X } from 'pulsoicon-vue/icons/x'
 import { t } from './i18n'
-import type { Notice } from './notifications'
+import type { GrabNotice, Notice } from './notifications'
 
-defineProps<{ history: Notice[]; unread: boolean }>()
+const props = defineProps<{ history: Notice[]; unread: boolean; grab: GrabNotice }>()
 const emit = defineEmits<{ clear: []; read: []; open: []; select: [item: Notice] }>()
 const bell = ref<HTMLButtonElement>()
 const panel = ref<HTMLElement>()
 const opened = ref(false)
+const dragging = ref(false)
+const pressedHistory = shallowRef<Notice[]>()
+
+function grabChannel(event: PointerEvent, item: Notice) {
+  if (!item.channel) return
+  const source = event.currentTarget as HTMLElement
+  if (!props.grab(event, item, {
+    start: () => { dragging.value = true },
+    touchPanY: true,
+    finish(placed, dragged) {
+      if (placed) close()
+      dragging.value = false
+      pressedHistory.value = undefined
+      if (dragged && !placed) void nextTick(() => {
+        if (opened.value) (source.isConnected ? source : panel.value)?.focus({preventScroll:true})
+      })
+    },
+  })) return
+  pressedHistory.value = props.history
+}
+
 const clock = new Intl.DateTimeFormat(undefined, {hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 
 function close(restore = true) {
@@ -28,11 +49,11 @@ function select(item: Notice) {
   emit('select', item)
 }
 function outside(event: Event) {
-  if (!opened.value || !(event.target instanceof Node)) return
+  if (!opened.value || pressedHistory.value || !(event.target instanceof Node)) return
   if (!bell.value?.contains(event.target) && !panel.value?.contains(event.target)) close(false)
 }
 function escape(event: KeyboardEvent) {
-  if (!opened.value || event.key !== 'Escape') return
+  if (!opened.value || pressedHistory.value || event.key !== 'Escape') return
   event.preventDefault()
   event.stopPropagation()
   close()
@@ -50,12 +71,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button ref="bell" type="button" class="notification-bell" aria-controls="notifications" :aria-expanded="opened"
+  <button ref="bell" type="button" class="notification-bell" aria-controls="notifications" :aria-expanded="opened && !dragging"
     :aria-label="unread ? t('App notifications, unread') : t('App notifications')" :title="t('App notifications')" @click="toggle">
     <Bell :size="18" aria-hidden="true"/><i v-if="unread"/>
   </button>
   <Teleport defer to=".wall-row">
-    <section v-if="opened" id="notifications" ref="panel" tabindex="-1" :aria-label="t('App notifications')">
+    <section v-if="opened" id="notifications" ref="panel" :class="{ dragging }" tabindex="-1" :aria-label="t('App notifications')">
       <div class="actions">
         <strong>{{ t('App notifications') }}</strong>
         <button :aria-label="t('Close')" @click="close()"><X :size="16"/></button>
@@ -64,10 +85,10 @@ onBeforeUnmount(() => {
         <button :disabled="!unread" @click="emit('read'); panel?.focus()">{{ t('Mark all as read') }}</button>
         <button :disabled="!history.length" @click="emit('clear'); panel?.focus()">{{ t('Clear all') }}</button>
       </div>
-      <p v-if="!history.length">{{ t('No notifications yet') }}</p>
+      <p v-if="!(pressedHistory ?? history).length">{{ t('No notifications yet') }}</p>
       <ol v-else>
-        <li v-for="item in history" :key="item.id">
-          <button :class="{ unread:item.unread }" @click="select(item)">
+        <li v-for="item in pressedHistory ?? history" :key="item.id">
+          <button :class="{ unread:item.unread, 'notice-grab':item.channel }" @pointerdown="grabChannel($event,item)" @click="select(item)">
             <span>{{ item.text }}</span>
             <small><i v-if="item.unread" :aria-label="t('Unread')" role="img"/>{{ clock.format(item.time) }}
               <b v-if="item.count > 1">×{{ item.count }}</b>
@@ -97,6 +118,7 @@ li .unread { background:var(--notification-unread-surface); color:var(--notifica
 li button:hover { background:var(--notification-hover-surface); }
 small { color:var(--muted); margin-top:4px; flex-wrap:wrap; }
 em { color:var(--accent); font-style:normal; margin-left:auto; }
+#notifications.dragging { visibility:hidden; }
 #notifications p { padding:16px 0; text-align:center; }
 
 @media (max-height:260px) {

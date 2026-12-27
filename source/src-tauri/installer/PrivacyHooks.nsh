@@ -33,6 +33,7 @@ Var RemoveCasterwallData
     SetShellVarContext current
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\wall.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\walls.json"
+    Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\layout-locks.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\patrol-audio.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\wall-swap.json"
     Delete "$LOCALAPPDATA\HannyaStudio\Casterwall\open-walls.json"

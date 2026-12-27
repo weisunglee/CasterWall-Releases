@@ -28,8 +28,14 @@ enum Command {
     },
     Zoom {
         slot: u16,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fill: bool,
+    },
+    Larger {
+        slot: u16,
     },
     Unzoom,
+    Restore {},
     Focus {
         slot: u16,
     },
@@ -52,7 +58,7 @@ fn layout(number: u8) -> bool {
 impl Command {
     fn valid(&self) -> bool {
         match self {
-            Self::Badges | Self::Unzoom => true,
+            Self::Badges | Self::Unzoom | Self::Restore {} => true,
             Self::Add {
                 login,
                 slot: place,
@@ -71,7 +77,9 @@ impl Command {
                 slot: place,
                 expected,
             } => slot(*place) && expected.as_deref().is_none_or(crate::chat::valid_login),
-            Self::Zoom { slot: place } | Self::Focus { slot: place } => slot(*place),
+            Self::Zoom { slot: place, .. }
+            | Self::Larger { slot: place }
+            | Self::Focus { slot: place } => slot(*place),
             Self::Layout { number } => layout(*number),
             Self::Volume {
                 slot: place,

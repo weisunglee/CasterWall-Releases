@@ -389,10 +389,19 @@ impl Host {
                     return Ok(json!({}));
                 }
                 if command["vacant"] == true {
-                    let scenes = shell.bridge().ok_or("unsupported")?.scenes();
+                    let bridge = shell.bridge().ok_or("unsupported")?;
+                    let scenes = bridge.scenes();
                     let scene = scenes.borrow();
                     let login = command["login"].as_str().ok_or("request")?;
-                    let slot = scene.vacancy(login)?;
+                    let vacancy = scene.vacancy(login);
+                    let notify = vacancy == Err("full")
+                        && !scene.patrolling()
+                        && !scene.channels().iter().any(|channel| channel == login);
+                    drop(scene);
+                    if notify {
+                        bridge.notify_layout_refusal(login, true);
+                    }
+                    let slot = vacancy?;
                     command["slot"] = slot.into();
                     command["plugin"] = self.id.clone().into();
                 }
