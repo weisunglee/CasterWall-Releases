@@ -118,3 +118,48 @@ pub(super) fn observe(bridge: Bridge, wall: u8, session: String) -> Option<Obser
         generation,
     ))
 }
+
+pub(super) fn serve(
+    view: &wry::WebView,
+    page: &str,
+    policy: &str,
+    body: &str,
+) -> windows::core::Result<()> {
+    use webview2_com::{
+        take_pwstr, Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        WebResourceRequestedEventHandler,
+    };
+    use windows::{core::HSTRING, Win32::UI::Shell::SHCreateMemStream};
+    use wry::WebViewExtWindows;
+
+    let headers = super::view::headers(policy)
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .concat();
+    let body = body.as_bytes().to_vec();
+    let page = HSTRING::from(page);
+    unsafe {
+        let environment = view.environment();
+        let core = view.controller().CoreWebView2()?;
+        core.AddWebResourceRequestedFilter(&page, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT)?;
+        core.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut uri = Default::default();
+                    args.Request()?.Uri(&mut uri)?;
+                    if page == take_pwstr(uri).as_str() {
+                        let stream = SHCreateMemStream(Some(&body));
+                        let response = environment.CreateWebResourceResponse(
+                            stream.as_ref(),
+                            200,
+                            &HSTRING::from("OK"),
+                            &HSTRING::from(&headers),
+                        )?;
+                        args.SetResponse(&response)?;
+                    }
+                }
+                Ok(())
+            })),
+            &mut 0,
+        )
+    }
+}

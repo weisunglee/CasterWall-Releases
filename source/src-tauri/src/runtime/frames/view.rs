@@ -1,10 +1,4 @@
 use super::{Bridge, Permission, Slot};
-use axum::{
-    http::{header, HeaderMap, StatusCode},
-    response::IntoResponse,
-    routing::get,
-    Router,
-};
 use serde::Deserialize;
 use std::{cell::Cell, rc::Rc};
 use tauri::Manager;
@@ -20,7 +14,6 @@ pub(super) struct Area {
 
 pub(super) struct Player {
     view: Rc<wry::WebView>,
-    server: tauri::async_runtime::JoinHandle<()>,
     muted: Rc<Cell<bool>>,
     page: String,
     #[cfg(target_os = "macos")]
@@ -83,9 +76,17 @@ fn new_window() -> wry::NewWindowResponse {
     wry::NewWindowResponse::Deny
 }
 
-fn trusted(headers: &HeaderMap, address: &str) -> bool {
-    headers.get(header::HOST).and_then(|v| v.to_str().ok()) == Some(address)
-        && !headers.contains_key(header::ORIGIN)
+pub(in crate::runtime) fn origin(config: &tauri::Config) -> String {
+    format!("https://{}", config.identifier)
+}
+
+pub(super) fn headers(policy: &str) -> [(&str, &str); 4] {
+    [
+        ("Content-Type", "text/html; charset=utf-8"),
+        ("Content-Security-Policy", policy),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+    ]
 }
 
 impl Player {
@@ -143,7 +144,6 @@ impl Presentation {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.server.abort();
         #[cfg(target_os = "macos")]
         {
             let presentation = self.presentation.clone();
@@ -256,32 +256,10 @@ fn create(
     entry: &Slot,
     muted: bool,
 ) -> Option<Player> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
-    listener.set_nonblocking(true).ok()?;
-    let address = listener.local_addr().ok()?.to_string();
-    let origin = format!("http://{address}");
-    let path = format!("/{}", crate::oauth::random().ok()?);
-    let page = format!("{origin}{path}");
+    let origin = origin(window.config());
+    let page = format!("{origin}/{}", crate::oauth::random().ok()?);
     let source = rights.embed(&entry.source.id, entry.source.start, &origin);
     let (policy, body) = document(rights, &source, &crate::oauth::random().ok()?);
-    let router = Router::new().route(
-        &path,
-        get(move |headers: HeaderMap| async move {
-            if !trusted(&headers, &address) {
-                return StatusCode::FORBIDDEN.into_response();
-            }
-            (
-                [
-                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                    (header::CONTENT_SECURITY_POLICY, policy.as_str()),
-                    (header::CACHE_CONTROL, "no-store"),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                ],
-                body,
-            )
-                .into_response()
-        }),
-    );
     let allowed = page.clone();
     let navigation = Navigation {
         page: page.clone(),
@@ -348,6 +326,7 @@ fn create(
         ENVIRONMENT.with(|cell| {
             cell.get_or_init(|| view.environment());
         });
+        super::windows::serve(&view, &page, &policy, &body).ok()?;
         restrict(&view, navigation).ok()?;
         if !native_mute(&view, muted.get()) {
             return None;
@@ -360,17 +339,12 @@ fn create(
         navigation,
         rights.clone(),
         muted.clone(),
+        (policy, body),
     )?;
     let view = Rc::new(view);
     handle.set(Rc::downgrade(&view)).ok()?;
-    let server = tauri::async_runtime::spawn(async move {
-        if let Ok(listener) = tokio::net::TcpListener::from_std(listener) {
-            let _ = axum::serve(listener, router).await;
-        }
-    });
     let player = Player {
         view,
-        server,
         #[cfg(target_os = "macos")]
         navigation: delegate,
         #[cfg(target_os = "macos")]
@@ -383,6 +357,12 @@ fn create(
         muted,
         page,
     };
+    #[cfg(target_os = "macos")]
+    {
+        use wry::WebViewExtMacOS;
+        super::mac::load(&player.navigation, &player.view.webview())?;
+    }
+    #[cfg(windows)]
     player.view.load_url(&player.page).ok()?;
     Some(player)
 }

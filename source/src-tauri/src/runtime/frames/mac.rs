@@ -3,7 +3,7 @@ use objc2::{
     define_class, msg_send,
     rc::Retained,
     runtime::{NSObject, ProtocolObject},
-    DefinedClass, MainThreadOnly,
+    AnyThread, DefinedClass, MainThreadOnly,
 };
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSString};
 use objc2_web_kit::*;
@@ -94,6 +94,8 @@ pub(super) struct Rules {
     navigation: Navigation,
     rights: Permission,
     muted: Rc<Cell<bool>>,
+    document: (String, String),
+    recovered: Cell<bool>,
 }
 
 define_class!(
@@ -174,6 +176,17 @@ define_class!(
                 },))
             }
         }
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn terminated(&self, view: &WKWebView) {
+            let rules = self.ivars();
+            if !rules.retired.load(Ordering::Acquire)
+                && !view.isHidden()
+                && !rules.recovered.replace(true)
+            {
+                let _ = load(self, view);
+            }
+        }
+
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finish(&self, view: &WKWebView, _navigation: &WKNavigation) {
             let rules = self.ivars();
@@ -184,12 +197,45 @@ define_class!(
     }
 );
 
+pub(super) fn load(delegate: &FrameNavigation, view: &WKWebView) -> Option<()> {
+    let rules = delegate.ivars();
+    let page = &rules.navigation.page;
+    let (policy, body) = &rules.document;
+    use objc2_foundation::{NSData, NSDictionary, NSHTTPURLResponse, NSURLRequest, NSURL};
+
+    let url = NSURL::URLWithString(&NSString::from_str(page))?;
+    let request = NSURLRequest::requestWithURL(&url);
+    let (keys, values): (Vec<_>, Vec<_>) = super::view::headers(policy)
+        .into_iter()
+        .map(|(name, value)| (NSString::from_str(name), NSString::from_str(value)))
+        .unzip();
+    let keys: Vec<_> = keys.iter().map(|key| &**key).collect();
+    let values: Vec<_> = values.iter().map(|value| &**value).collect();
+    let fields = NSDictionary::from_slices(&keys, &values);
+    let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
+        NSHTTPURLResponse::alloc(),
+        &url,
+        200,
+        None,
+        Some(&fields),
+    )?;
+    unsafe {
+        view.loadSimulatedRequest_response_responseData(
+            &request,
+            &response,
+            &NSData::with_bytes(body.as_bytes()),
+        );
+    }
+    Some(())
+}
+
 pub(super) fn install(
     window: tauri::Window,
     view: &wry::WebView,
     navigation: Navigation,
     rights: Permission,
     muted: Rc<Cell<bool>>,
+    document: (String, String),
 ) -> Option<Retained<FrameNavigation>> {
     if !view
         .webview()
@@ -216,6 +262,8 @@ pub(super) fn install(
         navigation,
         rights,
         muted,
+        document,
+        recovered: Cell::new(false),
     });
     unsafe {
         let delegate: Retained<FrameNavigation> = msg_send![super(delegate), init];
