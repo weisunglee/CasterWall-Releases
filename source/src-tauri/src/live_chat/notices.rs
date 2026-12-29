@@ -17,6 +17,18 @@ pub(crate) struct Notice {
     streak: Option<u64>,
     points: Option<u64>,
     system: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reward: Option<crate::raid_watch::Reward>,
+}
+
+impl Notice {
+    pub(super) fn redemption(reward: crate::raid_watch::Reward) -> Self {
+        Self {
+            kind: "redemption".into(),
+            reward: Some(reward),
+            ..Self::default()
+        }
+    }
 }
 
 fn label(value: &Value) -> Option<String> {
@@ -87,6 +99,7 @@ pub(super) fn event(event: &Value) -> Option<Line> {
         }
     }
     line.notice = Some(Notice {
+        reward: None,
         kind: if structured || known {
             kind.into()
         } else {

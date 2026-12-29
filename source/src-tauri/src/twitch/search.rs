@@ -131,6 +131,31 @@ pub(crate) async fn public(
     Ok(body)
 }
 
+pub(crate) async fn points_icon(endpoint: &str, channel: &str) -> Option<String> {
+    let body = public(
+        &client().ok()?,
+        endpoint,
+        "query($ids:[ID!]){users(ids:$ids){channel{communityPointsSettings{image{url2x}}}}}",
+        json!({"ids":[channel]}),
+    )
+    .await
+    .ok()?;
+    body["data"]["users"][0]["channel"]["communityPointsSettings"]["image"]["url2x"]
+        .as_str()
+        .filter(|url| {
+            url.strip_prefix("https://static-cdn.jtvnw.net/channel-points-icons/")
+                .is_some_and(|path| {
+                    !path.is_empty()
+                        && path.len() < 512
+                        && path.split('/').all(|part| !matches!(part, "." | ".."))
+                        && path
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"/-._".contains(&c))
+                })
+        })
+        .map(str::to_owned)
+}
+
 pub async fn popular() -> Result<Value> {
     let body = public(&client()?, PUBLIC, POPULAR, json!({})).await?;
     let edges = body["data"]["streams"]["edges"]

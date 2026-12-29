@@ -255,6 +255,7 @@ pub(super) async fn poll(api: &Api, ui: &Bridge, login: &str, channel: &str, sin
 async fn public(ui: &Bridge, login: &str, channel: &str, sink: &Mutex<Room>) {
     let mut reader = None;
     let mut raids = None;
+    let mut points = None;
     let mut generation = (0, 0);
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -271,6 +272,28 @@ async fn public(ui: &Bridge, login: &str, channel: &str, sink: &Mutex<Room>) {
         if room.watched_raid != raid {
             room.watched_raid = raid;
             room.dirty = true;
+        }
+        if room.phase == "ready" {
+            if points.is_none() {
+                points = ui.raid_watch.points(channel);
+            }
+            if let Some(feed) = &mut points {
+                let mut received = false;
+                for event in feed.drain() {
+                    received = true;
+                    room.receive_redemption(event);
+                }
+                if received {
+                    feed.fetch_icon();
+                }
+                let icon = feed.icon();
+                if room.points_icon != icon {
+                    room.points_icon = icon;
+                    room.dirty = true;
+                }
+            }
+        } else {
+            points = None;
         }
         let epoch = (
             room.epoch.load(std::sync::atomic::Ordering::Acquire),

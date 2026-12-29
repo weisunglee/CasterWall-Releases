@@ -5,6 +5,7 @@ import RaidBanner, { type WatchedRaid } from './RaidBanner.vue'
 import { playerAvailable, playerPreferences } from './player'
 import PinnedMessage, { type Pinned } from './PinnedMessage.vue'
 import ChatNotice, { type Notice } from './ChatNotice.vue'
+import ChatRedemption, { type Reward } from './ChatRedemption.vue'
 import ChatBadge, { type BadgeRecord } from './ChatBadge.vue'
 import { t } from './i18n'
 import HistoryDivider from './HistoryDivider.vue'
@@ -31,7 +32,9 @@ function closeUsers() {
 const props = defineProps<{login:string; detached?:boolean}>()
 const raid = ref<WatchedRaid | null>(null)
 const pins = ref<Pinned[]>([])
-interface Line {deleted?:boolean; notice?:Notice; color?:string; badges?:string[]; subscription?:BadgeRecord['subscription']; source?:Source; id:string; user:string; name:string; author_login?:string; text:string; fragments?:Media[]; sent?:number}
+const rewards = ref<Record<string, Reward>>({})
+const pointsIcon = ref<string>()
+interface Line {reward_id?:string; deleted?:boolean; notice?:Notice; color?:string; badges?:string[]; subscription?:BadgeRecord['subscription']; source?:Source; id:string; user:string; name:string; author_login?:string; text:string; fragments?:Media[]; sent?:number}
 interface Saved {badge_record?:BadgeRecord; source?:Source; id:string; user:string; author:string; author_login?:string; text:string; fragments?:Media[]; timestamp:number; color?:string}
 const preview = ref<InstanceType<typeof EmotePreview>>()
 const history = ref<Saved[]>([])
@@ -47,7 +50,7 @@ function clearHistory(event:Event) {
   historyCleared = true
   history.value = []
 }
-type Update = Line | {watched_raid: WatchedRaid | null} | {viewer_pins:Omit<Pinned,'editable'>[]} | {history:Saved[]|null;channel_id?:string} | {clear:string;sent?:number} | {remove:string} | 'ready' | 'retry' | 'failed'
+type Update = Line | {rewards:Record<string, Reward>; points_icon?:string} | {watched_raid: WatchedRaid | null} | {viewer_pins:Omit<Pinned,'editable'>[]} | {history:Saved[]|null;channel_id?:string} | {clear:string;sent?:number} | {remove:string} | 'ready' | 'retry' | 'failed'
 const labels = {connecting:t('Connecting to chat…'),ready:t('Connected'),retry:t('Reconnecting…'),failed:t('Could not connect')}
 const state = ref<keyof typeof labels>('connecting')
 const lines = ref<Line[]>([])
@@ -61,6 +64,8 @@ let timeout:number
 function start() {
   raid.value = null
   pins.value = []
+  rewards.value = {}
+  pointsIcon.value = undefined
   historyCleared = false
   broadcaster = ''
   history.value = []
@@ -88,6 +93,9 @@ function receive(event:Event) {
     if (data === 'retry') timeout = window.setTimeout(()=>state.value='failed',35000)
   } else if ('watched_raid' in data) {
     raid.value = data.watched_raid
+  } else if ('rewards' in data) {
+    rewards.value = data.rewards
+    pointsIcon.value = data.points_icon ?? undefined
   } else if ('viewer_pins' in data) {
     pins.value = state.value === 'ready' ? data.viewer_pins.map(pin => ({...pin,editable:false})) : []
   } else if ('history' in data) {
@@ -147,10 +155,11 @@ onBeforeUnmount(()=>{
         <HistoryDivider :timestamp="history[history.length - 1]?.timestamp" />
       </template>
       <template v-for="line in lines" :key="line.id">
-        <ChatNotice v-if="line.notice" :login="login" :data-line-id="line.id" :notice="line.notice" :line="{...line,author:line.name,badges:line.badges ?? []}" :nickname="chatColor(line.color)" :parts="chatParts(line)">
-          <small v-if="showTime(line.sent)">{{ time.format(line.sent) }} </small>
+        <ChatNotice v-if="line.notice" :login="login" :data-line-id="line.id" :notice="line.notice" :line="{...line,author:line.name,badges:line.badges ?? []}" :nickname="chatColor(line.color)" :parts="chatParts(line)" :points-icon="pointsIcon">
+          <small v-if="showTime(line.sent)">{{ time.format(line.sent) }}</small><template v-if="showTime(line.sent) && line.notice.reward">{{ ' ' }}</template>
         </ChatNotice>
         <p v-else :data-line-id="line.id">
+          <ChatRedemption v-if="!line.deleted && line.reward_id && rewards[line.reward_id]?.title" class="chat-redemption-header" :reward="rewards[line.reward_id]" :icon="pointsIcon"/>
           <small v-if="showTime(line.sent)">{{ time.format(line.sent) }} </small>
           <ChatSource v-if="line.source" :source="line.source"/>
           <ChatBadge v-for="key in line.badges" :key="key" :badge="key" :subscription="line.subscription" fallback/>

@@ -1,9 +1,9 @@
 use crate::live_chat::commands::{id, nonce};
 use futures_util::{SinkExt, StreamExt};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::time::{sleep, timeout, Duration};
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -103,19 +103,86 @@ fn parse(text: &str) -> Option<Raid> {
     })
 }
 
+const RAID: &str = "raid.";
+const POINTS: &str = "community-points-channel-v1.";
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct Reward {
+    pub title: String,
+    pub cost: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Redemption {
+    pub id: String,
+    pub user: String,
+    pub name: String,
+    pub login: String,
+    pub time: String,
+    pub reward_id: String,
+    pub reward: Reward,
+    pub input_required: bool,
+}
+
+pub(crate) fn redemption(text: &str, channel: &str) -> Option<Redemption> {
+    let data: Value = serde_json::from_str(text).ok()?;
+    let row = &data["data"]["redemption"];
+    let reward = &row["reward"];
+    let user = &row["user"];
+    if data["type"] != "reward-redeemed" || row["channel_id"] != channel {
+        return None;
+    }
+    let token = |key: &Value| key.as_str().filter(|value| nonce(value)).map(str::to_owned);
+    let label = |key: &Value| {
+        key.as_str()
+            .filter(|value| {
+                !value.trim().is_empty()
+                    && value.len() <= 512
+                    && !value.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+    };
+    let login = user["login"]
+        .as_str()
+        .filter(|value| crate::chat::valid_login(value))?;
+    let time = chrono::DateTime::parse_from_rfc3339(row["redeemed_at"].as_str()?).ok()?;
+    Some(Redemption {
+        id: token(&row["id"])?,
+        user: user["id"].as_str().filter(|value| id(value))?.into(),
+        name: label(&user["display_name"]).unwrap_or_else(|| login.into()),
+        login: login.into(),
+        time: time.to_rfc3339(),
+        reward_id: token(&reward["id"])?,
+        reward: Reward {
+            title: label(&reward["title"])?,
+            cost: u32::try_from(reward["cost"].as_u64()?)
+                .ok()
+                .filter(|cost| *cost > 0)?,
+        },
+        input_required: reward["is_user_input_required"].as_bool()?,
+    })
+}
+
 #[derive(Default)]
 struct Topics {
     enabled: bool,
     rooms: BTreeMap<String, usize>,
+    points: BTreeMap<String, broadcast::Sender<Redemption>>,
+    icons: BTreeMap<String, std::sync::Arc<std::sync::OnceLock<Option<String>>>>,
 }
 
 impl Topics {
     fn wanted(&self) -> BTreeSet<String> {
-        if self.enabled {
-            self.rooms.keys().take(LIMIT).cloned().collect()
-        } else {
-            BTreeSet::new()
-        }
+        let raids = self.rooms.keys().take(LIMIT).filter(|_| self.enabled);
+        raids
+            .map(|channel| format!("{RAID}{channel}"))
+            .chain(
+                self.points
+                    .keys()
+                    .take(LIMIT)
+                    .map(|channel| format!("{POINTS}{channel}")),
+            )
+            .collect()
     }
 }
 
@@ -129,12 +196,18 @@ pub(crate) struct Hub {
 
 impl Hub {
     pub fn start(enabled: bool) -> Self {
+        Self::start_at(
+            enabled,
+            format!("wss://hermes.twitch.tv/v1?clientId={}", crate::gql::CLIENT),
+        )
+    }
+
+    pub(crate) fn start_at(enabled: bool, url: String) -> Self {
         let (topics, rooms) = watch::channel(Topics {
             enabled,
             ..Topics::default()
         });
         let (raids, _) = watch::channel(Raids::new());
-        let url = format!("wss://hermes.twitch.tv/v1?clientId={}", crate::gql::CLIENT);
         tauri::async_runtime::spawn(serve(url, rooms, raids.clone()));
         Self { topics, raids }
     }
@@ -147,6 +220,28 @@ impl Hub {
             topics.enabled = enabled;
             true
         });
+    }
+
+    pub fn points(&self, channel: &str) -> Option<PointsReader> {
+        if !id(channel) {
+            return None;
+        }
+        let channel = channel.to_owned();
+        let mut events = None;
+        self.topics.send_modify(|topics| {
+            events = Some(
+                topics
+                    .points
+                    .entry(channel.clone())
+                    .or_insert_with(|| broadcast::channel(600).0)
+                    .subscribe(),
+            );
+        });
+        Some(PointsReader {
+            hub: self.clone(),
+            channel,
+            events,
+        })
     }
 
     pub fn complete(&self, event: &Value) {
@@ -217,6 +312,70 @@ impl Drop for Reader {
                 if *count == 0 {
                     topics.rooms.remove(&self.source);
                 }
+            }
+        });
+    }
+}
+
+pub(crate) struct PointsReader {
+    hub: Hub,
+    channel: String,
+    events: Option<broadcast::Receiver<Redemption>>,
+}
+
+impl PointsReader {
+    pub fn drain(&mut self) -> impl Iterator<Item = Redemption> + '_ {
+        std::iter::from_fn(|| loop {
+            match self.events.as_mut()?.try_recv() {
+                Ok(event) => return Some(event),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(_) => return None,
+            }
+        })
+    }
+
+    pub fn fetch_icon(&self) {
+        self.fetch_icon_from(crate::twitch::search::PUBLIC);
+    }
+
+    pub(crate) fn fetch_icon_from(&self, endpoint: &str) {
+        let channel = self.channel.clone();
+        self.hub.topics.send_if_modified(|topics| {
+            topics.icons.entry(channel.clone()).or_insert_with(|| {
+                let icon = std::sync::Arc::new(std::sync::OnceLock::new());
+                let result = icon.clone();
+                let endpoint = endpoint.to_owned();
+                tokio::spawn(async move {
+                    let _ =
+                        result.set(crate::twitch::search::points_icon(&endpoint, &channel).await);
+                });
+                icon
+            });
+            false
+        });
+    }
+
+    pub fn icon(&self) -> Option<String> {
+        self.hub
+            .topics
+            .borrow()
+            .icons
+            .get(&self.channel)?
+            .get()?
+            .clone()
+    }
+}
+
+impl Drop for PointsReader {
+    fn drop(&mut self) {
+        self.events.take();
+        self.hub.topics.send_modify(|topics| {
+            if topics
+                .points
+                .get(&self.channel)
+                .is_some_and(|sender| sender.receiver_count() == 0)
+            {
+                topics.points.remove(&self.channel);
             }
         });
     }
@@ -305,7 +464,7 @@ async fn connection(
     loop {
         let (enabled, wanted) = {
             let topics = rooms.borrow_and_update();
-            (topics.enabled, topics.wanted())
+            (topics.enabled || !topics.points.is_empty(), topics.wanted())
         };
         if !enabled
             || empty_until
@@ -338,9 +497,11 @@ async fn connection(
         for (sub, source) in removed {
             subscriptions.remove(&sub);
             accepted.remove(&sub);
-            ended.remove(&source);
             rejected.remove(&source);
-            publish.send_if_modified(|raids| raids.remove(&source).is_some());
+            if let Some(channel) = source.strip_prefix(RAID) {
+                ended.remove(channel);
+                publish.send_if_modified(|raids| raids.remove(channel).is_some());
+            }
             sequence += 1;
             let frame =
                 json!({"type":"unsubscribe","id":sequence.to_string(),"unsubscribe":{"id":sub}});
@@ -351,14 +512,19 @@ async fn connection(
         }
         rejected.retain(|source, _| wanted.contains(source));
         let existing: BTreeSet<_> = subscriptions.values().cloned().collect();
-        for source in wanted.difference(&existing).filter(|source| {
-            rejected
-                .get(*source)
-                .is_none_or(|(retry, _)| *retry <= tokio::time::Instant::now())
-        }) {
+        let mut pending: Vec<_> = wanted
+            .difference(&existing)
+            .filter(|source| {
+                rejected
+                    .get(*source)
+                    .is_none_or(|(retry, _)| *retry <= tokio::time::Instant::now())
+            })
+            .collect();
+        pending.sort_by_key(|topic| topic.starts_with(POINTS));
+        for source in pending {
             sequence += 1;
             let sub = sequence.to_string();
-            let frame = json!({"type":"subscribe","id":sub,"subscribe":{"id":sub,"type":"pubsub","pubsub":{"topic":format!("raid.{source}")}},"timestamp":chrono::Utc::now().to_rfc3339()});
+            let frame = json!({"type":"subscribe","id":sub,"subscribe":{"id":sub,"type":"pubsub","pubsub":{"topic":source}},"timestamp":chrono::Utc::now().to_rfc3339()});
             subscriptions.insert(sub, source.clone());
             if let Some(log) = crate::app_log::active() {
                 log.event(
@@ -431,7 +597,9 @@ async fn connection(
                             .or_insert_with(tokio::time::Instant::now);
                     }
                 } else if let Some(source) = subscriptions.remove(id) {
-                    publish.send_if_modified(|raids| raids.remove(&source).is_some());
+                    if let Some(channel) = source.strip_prefix(RAID) {
+                        publish.send_if_modified(|raids| raids.remove(channel).is_some());
+                    }
                     let healthy = accepted
                         .remove(id)
                         .is_some_and(|at| at.elapsed() >= Duration::from_secs(60));
@@ -453,16 +621,27 @@ async fn connection(
             }
             Some("notification") => {
                 let notification = &frame["notification"];
-                let Some(raid) = notification["pubsub"].as_str().and_then(parse) else {
-                    continue;
-                };
                 let Some(source) = notification["subscription"]["id"]
                     .as_str()
                     .and_then(|id| subscriptions.get(id))
                 else {
                     continue;
                 };
-                if *source != raid.source || ended.get(&raid.source) == Some(&raid.id) {
+                let Some(body) = notification["pubsub"].as_str() else {
+                    continue;
+                };
+                if let Some(channel) = source.strip_prefix(POINTS) {
+                    if let Some(event) = redemption(body, channel) {
+                        if let Some(sender) = rooms.borrow().points.get(channel) {
+                            let _ = sender.send(event);
+                        }
+                    }
+                    continue;
+                }
+                let Some(raid) = parse(body) else { continue };
+                if source.strip_prefix(RAID) != Some(&raid.source)
+                    || ended.get(&raid.source) == Some(&raid.id)
+                {
                     continue;
                 }
                 publish.send_if_modified(|raids| {

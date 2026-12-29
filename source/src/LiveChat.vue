@@ -40,6 +40,7 @@ import { createChatDraft, messageLength, messageLimit } from './chatDraft'
 import { useChatScroll, type ScrollAnchor } from './useChatScroll'
 import { chatColor } from './chatColor'
 import ChatBadge, { type BadgeRecord } from './ChatBadge.vue'
+import type { Reward } from './ChatRedemption.vue'
 import ChatLine, { type Line } from './ChatLine.vue'
 import ChatMedia from './ChatMedia.vue'
 import { useChatPreferences, type Preferences } from './chatPreferences'
@@ -82,6 +83,8 @@ interface Room {
   anchor?: ScrollAnchor | null
   history?: Record<string, Line[]>
   lines: Line[]
+  rewards?: Record<string, Reward>
+  points_icon?: string
   official_pins?: Pinned[] | null
   watched_raid?: WatchedRaid | null
   viewer_pins?: Omit<Pinned, 'editable'>[]
@@ -1112,7 +1115,7 @@ onBeforeUnmount(() => {
             </template>
           </ChatLine>
           <ChatLine v-else :class="stripes.get(line.id) ? 'chat-striped' : ''" @pointerenter="watchActions" @pointerleave="unwatchActions" @focusin="watchActions" @focusout="unwatchActions" @conversation="speaker = line" :login="props.login" :data-line-id="line.id" :line="line" :badges="room?.badges"
-            :clip-actor="!saved ? room?.actor : undefined" :aria-live="saved ? 'off' : undefined" :timestamps="preferences.timestamps && !line.received_only && !!line.timestamp && Number.isFinite(Date.parse(line.timestamp))" :parts="mediaParts(line, saved)" :nickname="nickname(line)" :openable="!saved" :own-mention-names="ownMentionNames" :actor="room?.actor" @profile="openProfile" @enlarge="preview?.open($event)">
+            :rewards="room?.rewards" :points-icon="room?.points_icon" :clip-actor="!saved ? room?.actor : undefined" :aria-live="saved ? 'off' : undefined" :timestamps="preferences.timestamps && !line.received_only && !!line.timestamp && Number.isFinite(Date.parse(line.timestamp))" :parts="mediaParts(line, saved)" :nickname="nickname(line)" :openable="!saved" :own-mention-names="ownMentionNames" :actor="room?.actor" @profile="openProfile" @enlarge="preview?.open($event)">
             <template v-if="!saved && !line.deleted">
               <ChatReplyPreview v-if="line.reply" :author="line.reply.parent_user_name" :body="line.reply.parent_message_body"
                 :parent="linesById.get(line.reply.parent_message_id)" :catalog="room?.catalog" :known="knownEmotes"/>

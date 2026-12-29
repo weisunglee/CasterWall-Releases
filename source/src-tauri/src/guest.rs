@@ -235,6 +235,9 @@ impl Stream {
         Some(match change {
             RoomEvent::Message(line) => {
                 let mut data = json!({"id":line.id,"user":line.user,"name":line.author,"author_login":line.author_login,"text":line.text,"sent":sent,"fragments":line.fragments});
+                if let Some(reward_id) = line.reward_id {
+                    data["reward_id"] = json!(reward_id);
+                }
                 if let Some(bits) = line.bits {
                     data["bits"] = json!(bits);
                 }
@@ -282,6 +285,7 @@ async fn listen(
     let mut joined = false;
     let mut reader = None;
     let mut raids = None;
+    let mut points: Option<crate::raid_watch::PointsReader> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     stream.room.viewer_pins.clear();
     stream.room.watched_raid = None;
@@ -292,6 +296,30 @@ async fn listen(
         }
         let line = tokio::select! {
             _ = tick.tick(), if joined && stream.feeds.is_some() => {
+                if points.is_none() {
+                    points = stream.feeds.as_ref()?.raids.points(&stream.room.broadcaster);
+                }
+                if let Some(feed) = &mut points {
+                    let mut received = false;
+                    for event in feed.drain() {
+                        received = true;
+                        if let Some(change) = stream.room.redemption(&event) {
+                            let sent = chrono::DateTime::parse_from_rfc3339(&event.time).ok().map(|time| time.to_utc());
+                            if let Some(data) = stream.accept(IrcEvent { channel: None, change: Some(change), sent }) {
+                                send(data);
+                            }
+                        }
+                    }
+                    if received {
+                        feed.fetch_icon();
+                    }
+                    let icon = feed.icon();
+                    if stream.room.dirty || stream.room.points_icon != icon {
+                        stream.room.dirty = false;
+                        stream.room.points_icon = icon;
+                        send(json!({"rewards":stream.room.rewards,"points_icon":stream.room.points_icon}));
+                    }
+                }
                 let PublicChatFeeds { pins: hub, raids: raid_watch, visible } = stream.feeds.as_ref()?;
                 if visible() {
                     if raids.is_none() { raids = raid_watch.read(&stream.room.broadcaster); }
@@ -397,6 +425,9 @@ fn parse<'a>(line: &'a str, login: &str) -> Option<IrcEvent<'a>> {
             message.source =
                 crate::live_chat::Source::new(source, (source == channel).then_some(login));
             if command == "PRIVMSG" {
+                message.reward_id = tag("custom-reward-id")
+                    .filter(|value| crate::live_chat::commands::nonce(value))
+                    .map(str::to_owned);
                 message.bits = tag("bits")
                     .and_then(|value| value.parse().ok())
                     .filter(|bits| *bits > 0);

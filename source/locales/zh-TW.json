@@ -968,6 +968,8 @@
   "Artist": "美術設計師",
   "Chat badge": "聊天徽章",
   "Subscribed": "訂閱了頻道",
+  "{points} channel points": "{points} 點忠誠點數",
+  "Redeemed “{reward}”": "兌換了「{reward}」",
   "Resubscribed": "續訂了頻道",
   "Gifted a subscription to {name}": "贈送訂閱給 {name}",
   "Gifted a subscription": "贈送了訂閱",

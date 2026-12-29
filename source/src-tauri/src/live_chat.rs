@@ -429,6 +429,8 @@ impl Source {
 pub struct Line {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) automatic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reward_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,6 +590,10 @@ pub struct Room {
     pub(crate) official_pins: Option<Vec<pins::Pin>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) viewer_pins: Vec<viewer_pins::ViewerPin>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) rewards: HashMap<String, crate::raid_watch::Reward>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) points_icon: Option<String>,
     pub(crate) watched_raid: Option<crate::raid_watch::Raid>,
     pub(crate) backfill: backfill::Backfill,
     pub lines: VecDeque<Line>,
@@ -1273,6 +1279,7 @@ impl Line {
     ) -> Self {
         Self {
             automatic: None,
+            reward_id: None,
             deleted: false,
             notice: None,
             source: None,
@@ -1340,6 +1347,10 @@ pub(crate) fn room_event(broadcaster: &str, payload: &Value) -> Option<RoomEvent
     }
     let mut line = Line {
         automatic: None,
+        reward_id: event["channel_points_custom_reward_id"]
+            .as_str()
+            .filter(|value| commands::nonce(value))
+            .map(str::to_owned),
         deleted: false,
         notice: None,
         source: Source::from_event(event),
@@ -1600,6 +1611,37 @@ impl Room {
             _ => {}
         }
         true
+    }
+
+    pub(crate) fn redemption(
+        &mut self,
+        event: &crate::raid_watch::Redemption,
+    ) -> Option<RoomEvent> {
+        if self.blocked.contains(&event.user) {
+            return None;
+        }
+        if event.input_required {
+            if self.rewards.len() >= DEDUP_LIMIT && !self.rewards.contains_key(&event.reward_id) {
+                return None;
+            }
+            if self.rewards.get(&event.reward_id) != Some(&event.reward) {
+                self.rewards
+                    .insert(event.reward_id.clone(), event.reward.clone());
+                self.dirty = true;
+            }
+            return None;
+        }
+        let id = format!("redemption:{}", event.id);
+        let mut line = Line::guest(&id, &event.user, &event.login, &event.name, "", "");
+        line.notice = Some(notices::Notice::redemption(event.reward.clone()));
+        Some(RoomEvent::Message(line))
+    }
+
+    pub(crate) fn receive_redemption(&mut self, event: crate::raid_watch::Redemption) {
+        let change = self.redemption(&event);
+        if change.is_some() && self.apply_event(change, Some(&event.time)) {
+            self.dirty = true;
+        }
     }
 
     fn apply_event(&mut self, event: Option<RoomEvent>, timestamp: Option<&str>) -> bool {

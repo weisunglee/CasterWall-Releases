@@ -6,16 +6,17 @@ import { Megaphone } from 'pulsoicon-vue/icons/megaphone'
 import { t } from './i18n'
 import { chatAuthor } from './chatAuthor'
 import ChatBadge from './ChatBadge.vue'
+import ChatRedemption, { type Reward } from './ChatRedemption.vue'
 import ChatSource from './ChatSource.vue'
 import ChatBody from './ChatBody.vue'
 import DeletedBody from './DeletedBody.vue'
 import type { Line, Media } from './ChatLine.vue'
 
 export interface Notice {
-  kind:string; anonymous?:boolean; color?:string; tier?:number; prime?:boolean; months?:number
+  reward?:Reward; kind:string; anonymous?:boolean; color?:string; tier?:number; prime?:boolean; months?:number
   recipient?:string; total?:number; cumulative?:number; batch?:string; streak?:number; points?:number; system?:string
 }
-const props = defineProps<{ login:string; clipActor?:string; line:Pick<Line,'deleted'|'author'|'author_login'|'badges'|'text'|'source'|'subscription'>; notice:Notice; badges?:Record<string,string>; nickname:string; parts:Media[] }>()
+const props = defineProps<{ login:string; clipActor?:string; line:Pick<Line,'deleted'|'author'|'author_login'|'badges'|'text'|'source'|'subscription'>; notice:Notice; pointsIcon?:string; badges?:Record<string,string>; nickname:string; parts:Media[] }>()
 const notice = computed(()=>props.notice)
 const author = computed(() => props.line.author || props.line.author_login ? chatAuthor(props.line.author, props.line.author_login) : '')
 const announcement = computed(()=>notice.value.kind === 'announcement')
@@ -70,8 +71,12 @@ const summary = computed(()=>{
 
 <template>
   <div class="chat-notice" :class="{announcement}" :data-color="notice.color">
+    <template v-if="notice.reward">
+      <slot/>
+      <ChatRedemption :author="line.author?.trim() || line.author_login" :reward="notice.reward" :icon="pointsIcon"/>
+    </template>
     <div v-if="announcement" class="notice-title"><Megaphone :size="16" aria-hidden="true"/>{{ t('Announcement') }}</div>
-    <div class="notice-header" :class="{'streak-header':watchStreak}">
+    <div v-if="!notice.reward" class="notice-header" :class="{'streak-header':watchStreak}">
       <slot/>
       <Flame v-if="watchStreak" class="streak-icon" :size="16" aria-hidden="true"/>
       <ChatSource v-if="line.source" :source="line.source"/>

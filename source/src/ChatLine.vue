@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Bot } from 'pulsoicon-vue/icons/bot'
 import ChatNotice, { type Notice } from './ChatNotice.vue'
+import ChatRedemption, { type Reward } from './ChatRedemption.vue'
 import ChatBadge from './ChatBadge.vue'
 import { t } from './i18n'
 import { chatAuthor } from './chatAuthor'
@@ -32,6 +33,7 @@ export interface Line {
   automatic?:string
   deleted?: boolean
   notice?: Notice
+  reward_id?: string
   source?: Source
   subscription?: { badge: string; tier?: number; months?: number }
   reply?: Reply
@@ -51,7 +53,7 @@ export interface Line {
   action?: boolean
   highlighted?: boolean
 }
-const props = defineProps<{ login: string; clipActor?: string; timestamps?: boolean; line: Line; badges?: Record<string, string>; parts: Media[]; nickname: string; openable?: boolean; ownMentionNames?: string[]; actor?: string }>()
+const props = defineProps<{ login: string; clipActor?: string; timestamps?: boolean; rewards?: Record<string, Reward>; pointsIcon?: string; line: Line; badges?: Record<string, string>; parts: Media[]; nickname: string; openable?: boolean; ownMentionNames?: string[]; actor?: string }>()
 const emit = defineEmits<{ conversation: []; profile: [user: string, author: string, login: string | undefined, event: MouseEvent]; enlarge: [part: Media] }>()
 const mentioned = computed(() => !props.line.deleted && props.parts.some(part =>
   part.mention && (part.mention_user
@@ -68,11 +70,12 @@ const formatter = new Intl.DateTimeFormat('en-GB', { hour:'2-digit', minute:'2-d
 </script>
 
 <template>
-  <ChatNotice v-if="line.notice" :login="login" :clip-actor="clipActor" :notice="line.notice" :line="line" :badges="badges" :nickname="nickname" :parts="parts">
+  <ChatNotice v-if="line.notice" :login="login" :clip-actor="clipActor" :notice="line.notice" :line="line" :badges="badges" :nickname="nickname" :parts="parts" :points-icon="pointsIcon">
     <time v-if="timestamps" :datetime="instant ? line.timestamp : undefined">{{ instant ? formatter.format(instant) : '--:--:--' }}</time>
     <template #tail><ChatClip v-if="clip && clipActor" v-bind="clip" :actor="clipActor" :login="login"/></template>
   </ChatNotice>
   <div v-else :style="line.action ? {fontStyle:'italic',color:nickname} : {}" :class="{ 'chat-automatic': line.automatic, 'chat-highlighted': line.highlighted, 'chat-mentions-you': mentioned }">
+    <ChatRedemption v-if="!line.deleted && line.reward_id && rewards?.[line.reward_id]?.title" class="chat-redemption-header" :reward="rewards[line.reward_id]" :icon="pointsIcon"/>
     <slot />
     <div class="chat-message">
       <div class="chat-message-text">
