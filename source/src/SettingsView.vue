@@ -238,7 +238,7 @@ function command(action:'clearlocal'|'choosefolder'|'reviewupdate'|'openapplogs'
         <h2>{{ t('Player') }}</h2>
         <div class="group">
           <div class="row">{{ t('Use the built-in player') }}<input type="checkbox" :aria-label="t('Use the built-in player')" :disabled="!playerAvailable" v-model="playerPreferences.native" @change="savePlayerPreferences"></div>
-          <p>{{ t('The built-in player and experimental raid countdown use undocumented Twitch interfaces. Twitch can change or block them.') }}</p>
+          <p>{{ t('The built-in player, experimental raid countdown and Channel Points redemption notices in chat use undocumented Twitch interfaces. Twitch can change or block them.') }}</p>
           <div class="row volume-follow">
             <span id="volume-follow">{{ t('Remember volume per:') }}</span>
             <div role="radiogroup" aria-labelledby="volume-follow">

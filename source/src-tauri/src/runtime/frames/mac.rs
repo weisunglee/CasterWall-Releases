@@ -301,14 +301,18 @@ pub(super) fn position(delegate: &FrameNavigation, bounds: wry::Rect) -> bool {
 }
 
 pub(super) fn control(view: &WKWebView, page: &str, muted: bool) -> bool {
-    unsafe {
-        let expected = serde_json::to_string(page).unwrap();
-        let script = NSString::from_str(&format!(
-            "if (location.href === {expected}) window.wallMute?.({muted})"
-        ));
-        view.evaluateJavaScript_completionHandler(&script, None);
-    }
+    let expected = serde_json::to_string(page).unwrap();
+    evaluate(
+        view,
+        &format!("if (location.href === {expected}) window.wallMute?.({muted})"),
+    );
     true
+}
+
+pub(super) fn evaluate(view: &WKWebView, script: &str) {
+    unsafe {
+        view.evaluateJavaScript_completionHandler(&NSString::from_str(script), None);
+    }
 }
 
 fn offset(

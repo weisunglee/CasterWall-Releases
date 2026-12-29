@@ -59,7 +59,7 @@ type ChatRequest =
   | { action: 'preferences'; value: Preferences | null; shortcutRequest?:number }
   | { action: 'open' | 'retryhandshake' | 'close' | 'mounted' | 'return' | 'discard'; login: string }
   | { action: 'clips'; login: string; ids: string[] }
-  | { action: 'link'; login: string; url: string; play_clip?: boolean; preview?: import('./chatLinks').ClipPreview }
+  | { action: 'link'; login: string; url: string; play_clip?: boolean; play_frame?: boolean; preview?: import('./chatLinks').ClipPreview }
   | { action: 'twitch'; login: string; page: 'channel' | 'drops' | 'chat' | 'browser' }
   | { action: 'draft'; actor?: string; parent?: string; login: string; value: string }
   | { action: 'anchor'; login: string; value: ScrollAnchor | null }

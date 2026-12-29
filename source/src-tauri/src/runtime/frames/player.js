@@ -1,4 +1,5 @@
 (() => {
+  const report = typeof reportPlayback === 'function' ? reportPlayback : undefined
   const { adapter, source, script, failure } = JSON.parse(document.querySelector('main').dataset.player)
   const frame = document.querySelector('iframe')
   const origin = new URL(source).origin
@@ -28,6 +29,64 @@
   let restoring = false
   let reinforcing = false
   let followUp
+  let phase = 'idle'
+  let startTimer
+  let positionTimer
+  let duration
+  let live = false
+  if (adapter.autoplay) {
+    Object.defineProperty(window, 'wallPlay', {value: () => {
+      if (phase !== 'offered' || failed) return
+      phase = 'requested'
+      sync()
+      if (phase === 'requested') releasePlayback('blocked')
+    }})
+  }
+
+  function playbackReady(muted, volume) {
+    if (!adapter.autoplay || failed || frame.inert || (desired && (!muted || (adapter.gain && volume)))) return
+    if (phase === 'idle') {
+      phase = 'offered'
+      report?.('ready')
+    } else if (phase === 'requested') {
+      phase = 'starting'
+      startTimer = setTimeout(() => {
+        try { player.pauseVideo() } catch { return fail() }
+        releasePlayback('blocked')
+      }, 5000)
+      try { player.playVideo() } catch { releasePlayback('blocked') }
+    }
+  }
+
+  function releasePlayback(state) {
+    if (!adapter.autoplay || (state !== 'ended' && (phase === 'idle' || phase === 'stopped'))) return
+    clearTimeout(startTimer)
+    clearTimeout(positionTimer)
+    positionTimer = undefined
+    phase = 'stopped'
+    report?.(state)
+  }
+
+  function samplePosition() {
+    if (live || phase !== 'playing') return
+    try {
+      const length = player.getDuration()
+      if (player.getVideoData?.()?.isLive || (duration !== undefined && length > duration + 1)) {
+        live = true
+        report?.('live')
+        return
+      }
+      if (Number.isFinite(length) && length > 0) {
+        if (length === duration) {
+          const seconds = Math.floor(player.getCurrentTime())
+          if (seconds >= 0 && seconds <= 2147483647) report?.('at:' + seconds)
+        }
+        duration = length
+      }
+    } catch {}
+    positionTimer = setTimeout(samplePosition, 1000)
+  }
+
   function reinforce() {
     clearTimeout(followUp)
     if (failed || !ready || !desired || reinforcing) return
@@ -71,7 +130,8 @@
     if (performance.now() - uncertain >= 2500) return fail()
     timer = setTimeout(sync, 40)
   }
-  function fail() {
+  function fail(state = 'blocked') {
+    releasePlayback(state)
     failed = true
     clearTimeout(followUp)
     clearTimeout(timer)
@@ -191,7 +251,11 @@
       const recovered = uncertain !== undefined
       uncertain = undefined
       if (recovered && desired && adapter.gain && waiting === 'mute' && volume > 0 && performance.now() < deadline) quiet()
-      if (adapter.gain) return levelSync(muted, volume)
+      if (adapter.gain) {
+        levelSync(muted, volume)
+        playbackReady(muted, volume)
+        return
+      }
       if (desired && !interactive && frame.inert && !waiting && !muted && volume && !sampling) {
         sampling = performance.now() + 100
       }
@@ -231,6 +295,7 @@
           player[adapter[waiting]]()
         }
       }
+      playbackReady(muted, volume)
       if (waiting || desired) timer = setTimeout(sync, waiting ? 20 : 50)
     } catch {
       fail()
@@ -272,17 +337,31 @@
     try {
       player = new window[adapter.namespace][adapter.player](frame, {events: {
         ...(adapter.state ? {[adapter.state](event) {
-          if (failed || !ready || !desired || event.target !== player) return
-          if (reinforcing) return
+          if (failed || !ready || event.target !== player) return
+          if (adapter.autoplay) {
+            if (event.data === 1 || (event.data === 3 && phase !== 'starting')) {
+              clearTimeout(startTimer)
+              phase = 'playing'
+              report?.('playing')
+              if (event.data === 1 && positionTimer === undefined) samplePosition()
+            } else if (event.data === 0) {
+              releasePlayback('ended')
+            } else if ([-1, 2].includes(event.data) && phase === 'playing') {
+              releasePlayback(event.data === 2 && document.hidden ? 'hidden' : 'stopped')
+            }
+          }
+          if (!desired || reinforcing) return
           reinforce()
           if (!failed && desired) followUp = setTimeout(reinforce, 250)
         }} : {}),
+        ...(adapter.autoplay ? {[adapter.autoplay.blocked]: () => releasePlayback('blocked')} : {}),
         [adapter.ready](event) {
           if (failed || ready || event.target !== player) return
           ready = true
           sync()
         },
         [adapter.error]() {
+          releasePlayback('blocked')
           if (!failed) document.querySelector('main').setAttribute('aria-label', failure)
         }
       }})
@@ -290,7 +369,7 @@
       fail()
     }
   }
-  addEventListener('pagehide', fail)
+  addEventListener('pagehide', () => fail('hidden'))
   frame.src = source
   const sdk = document.createElement('script')
   sdk.onerror = () => { if (!failed) document.querySelector('main').setAttribute('aria-label', failure) }

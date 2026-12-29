@@ -26,10 +26,14 @@ fn active() -> impl Iterator<Item = (&'static Loaded, &'static Permission)> {
         })
 }
 
-fn link_hosts() -> BTreeSet<&'static str> {
+pub(crate) fn link_hosts() -> BTreeSet<&'static str> {
     active()
         .flat_map(|(_, rights)| rights.links.iter().map(|route| route.host.as_str()))
         .collect()
+}
+
+pub fn accepts_link(url: &str) -> bool {
+    active().any(|(_, rights)| rights.parse(url).is_some())
 }
 
 pub fn enabled() -> bool {
@@ -53,6 +57,7 @@ enum Action {
         session: String,
         slot: u8,
         url: String,
+        request: Option<String>,
     },
     #[cfg(target_os = "macos")]
     Browse {
@@ -96,6 +101,19 @@ struct Slot {
     source: Saved,
     view: Option<view::Player>,
     placed: bool,
+    autoplay_stopped: std::rc::Rc<std::cell::Cell<bool>>,
+    position: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+    live: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Slot {
+    fn start(&self) -> u32 {
+        if self.live.get() {
+            0
+        } else {
+            self.position.get().unwrap_or(self.source.start)
+        }
+    }
 }
 
 struct Offer {
@@ -103,6 +121,7 @@ struct Offer {
     id: String,
     slot: u8,
     sent: Instant,
+    request: Option<String>,
 }
 
 #[derive(Default)]
@@ -179,6 +198,9 @@ impl Wall {
                 source,
                 view: None,
                 placed: false,
+                autoplay_stopped: Default::default(),
+                position: Default::default(),
+                live: Default::default(),
             },
         );
         Some(detail)
@@ -265,7 +287,10 @@ impl Wall {
         }
     }
 
-    fn link(&mut self, bridge: &Bridge, wall: u8, slot: u8, url: &str) {
+    fn link(&mut self, bridge: &Bridge, wall: u8, slot: u8, url: &str, request: Option<String>) {
+        if request.as_ref().is_some_and(|id| id.len() != 36) {
+            return;
+        }
         self.offers
             .retain(|_, o| o.sent.elapsed() < Duration::from_secs(10) && o.slot != slot);
         if !valid_slot(slot)
@@ -290,12 +315,17 @@ impl Wall {
                     slot,
                     id: id.clone(),
                     sent: Instant::now(),
+                    request,
                 },
             );
             handle.send(json!({"event":"frame_link","id":id,"time":time,"ticket":ticket}));
             return;
         }
-        emit(bridge, wall, json!({"session":self.session,"error":"link"}))
+        emit(
+            bridge,
+            wall,
+            json!({"session":self.session,"error":"link","slot":slot,"request":request}),
+        )
     }
 }
 
@@ -360,6 +390,9 @@ fn dispatch(bridge: &Bridge, wall: u8, msg: Message) {
                     source: entry.source.clone(),
                     view: entry.view.take(),
                     placed: true,
+                    autoplay_stopped: entry.autoplay_stopped.clone(),
+                    position: entry.position.clone(),
+                    live: entry.live.clone(),
                 },
                 rights,
             ))
@@ -435,9 +468,12 @@ fn dispatch(bridge: &Bridge, wall: u8, msg: Message) {
                 positions,
                 locked,
             } if session == state.session => state.place(bridge, wall, positions, locked),
-            Action::Link { session, slot, url } if session == state.session => {
-                state.link(bridge, wall, slot, &url)
-            }
+            Action::Link {
+                session,
+                slot,
+                url,
+                request,
+            } if session == state.session => state.link(bridge, wall, slot, &url, request),
             _ => {}
         }
     });
@@ -485,11 +521,13 @@ pub(super) fn reply(
                         false,
                     )
                 });
-                emit(
-                    &bridge,
-                    wall,
-                    item.unwrap_or_else(|| json!({"session":state.session,"error":"link"})),
+                let mut item = item.unwrap_or_else(
+                    || json!({"session":state.session,"error":"link","slot":offer.slot}),
                 );
+                if let Some(request) = offer.request {
+                    item["request"] = request.into();
+                }
+                emit(&bridge, wall, item);
                 return;
             }
         })
@@ -513,6 +551,7 @@ pub fn clear(bridge: &Bridge, id: &str) {
             }
         })
     });
+    bridge.broadcast_chat(surface::script("cw-frame-link-hosts", &json!(link_hosts())));
     bridge.broadcast_walls(surface::script(
         "cw-frame",
         &json!({"remove":id,"disabled":!enabled(),"hosts":link_hosts()}),

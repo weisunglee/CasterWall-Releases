@@ -1,3 +1,13 @@
+import { ref } from 'vue'
+
+export const frameLinkHosts = ref<string[]>([])
+if (typeof window !== 'undefined') {
+  frameLinkHosts.value = window.casterFrameLinkHosts ?? []
+  window.addEventListener('cw-frame-link-hosts', event => {
+    frameLinkHosts.value = (event as CustomEvent<string[]>).detail
+  })
+}
+
 function followsChatLabel(prefix: string) {
   const token = prefix.split(/\s/u).at(-1)!
   if (/[a-z0-9_]:|[.@?#]/i.test(token)) return false
@@ -29,6 +39,11 @@ export function splitLinks(text: string) {
   }
   if (start < text.length) parts.push({ text: text.slice(start) })
   return parts
+}
+
+export function frameLink(href: string) {
+  const url = new URL(href)
+  return url.protocol === 'https:' && frameLinkHosts.value.includes(url.hostname)
 }
 
 const reservedClipPaths = new Set(['embed', 'create'])
@@ -83,7 +98,10 @@ export interface WallClip {
 }
 
 declare global {
-  interface Window { casterGuestLink?: (url: string, playClip?: boolean) => void }
+  interface Window {
+    casterFrameLinkHosts?: string[]
+    casterGuestLink?: (url: string, playClip?: boolean, playFrame?: boolean) => void
+  }
 }
 
 export function browseChatLink(login: string, url: string) {
@@ -102,7 +120,7 @@ function clearClipContext(event: Event) {
 }
 
 export function openClipContextMenu(event: MouseEvent, login: string | undefined, url: string) {
-  if (!event.isTrusted || !event.ctrlKey || event.button !== 0 || !login || !clipSlug(url)) return
+  if (!event.isTrusted || !event.ctrlKey || event.button !== 0 || !login || (!clipSlug(url) && !frameLink(url))) return
   event.preventDefault()
   event.stopPropagation()
   if (event.currentTarget) {
@@ -115,8 +133,12 @@ export function openClipContextMenu(event: MouseEvent, login: string | undefined
 export function openChatLink(event: MouseEvent, login: string | undefined, url: string, preview?: ClipPreview) {
   if (!event.isTrusted || !login) return
   if (event.ctrlKey && event.detail > 0 && event.currentTarget && openedFromContext.delete(event.currentTarget)) return
-  const playClip = !event.ctrlKey && !event.metaKey && !!clipSlug(url)
-  if (!playClip) return browseChatLink(login, url)
-  if (window.casterGuestLink) window.casterGuestLink(url, true)
-  else window.casterLiveChat?.({ action: 'link', login, url, play_clip: true, preview })
+  if (event.ctrlKey || event.metaKey) return browseChatLink(login, url)
+  if (clipSlug(url)) {
+    if (window.casterGuestLink) window.casterGuestLink(url, true)
+    else window.casterLiveChat?.({ action: 'link', login, url, play_clip: true, preview })
+  } else {
+    if (window.casterGuestLink) window.casterGuestLink(url, false, true)
+    else window.casterLiveChat?.({ action: 'link', login, url, play_frame: true })
+  }
 }

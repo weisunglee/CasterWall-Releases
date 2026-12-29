@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
+import { browseChatLink, frameLinkHosts } from './chatLinks'
 import { t } from './i18n'
 
 declare global { interface Window { casterFrame?: (request: Record<string, unknown>) => void } }
@@ -18,7 +19,7 @@ export interface Frame {
 }
 
 export function useFrames(positions:Ref<number[]>, slots:Ref<string[]>, layout:Ref<number>, channelLocks:Ref<Set<number>>,
-  clipSlot:Readonly<Ref<number>>, running:Readonly<Ref<boolean>>, busy:()=>boolean, notify:(text:string)=>void) {
+  clipSlot:Readonly<Ref<number>>, running:Readonly<Ref<boolean>>, busy:()=>boolean, layoutLocked:()=>boolean, notify:(text:string)=>void) {
   const frames = ref(new Map<number,Frame>())
   const at = (slot:number) => frames.value.size ? frames.value.get(positions.value.indexOf(slot)) : undefined
   const locks = computed(() => {
@@ -30,6 +31,20 @@ export function useFrames(positions:Ref<number[]>, slots:Ref<string[]>, layout:R
   const available = ref(false)
   let hosts = new Set<string>()
   let session = ''
+  const pending = ref(new Map<number,{login:string;url:string;layout:number;request:string;timer:number}>())
+  function settle(slot:number) {
+    const link = pending.value.get(slot)
+    if (link) {
+      clearTimeout(link.timer)
+      pending.value.delete(slot)
+    }
+    return link
+  }
+  function fallback(slot:number) {
+    const link = settle(slot)
+    if (link) browseChatLink(link.login,link.url)
+    return !!link
+  }
   function open() {
     if (!window.casterFrame || session) return
     session = crypto.randomUUID()
@@ -40,19 +55,27 @@ export function useFrames(positions:Ref<number[]>, slots:Ref<string[]>, layout:R
   function vacant(slot:number) {
     return slot > 0 && slot <= 64 && !slots.value[slot-1] && !locks.value.has(slot) && !at(slot) && clipSlot.value !== slot
   }
-  function offer(slot:number, url:string) {
-    if (!available.value || !session || !window.casterFrame || running.value || busy() || !vacant(slot) || slot > layout.value || !url.startsWith('https://')) return false
+  function offer(slot:number, url:string, chat?:{login:string;layout:number}) {
+    if (!available.value || !session || !window.casterFrame || running.value || busy() || !vacant(slot) || pending.value.has(slot) || slot > (chat?.layout ?? layout.value) || !url.startsWith('https://')) return false
     try {
       if (!hosts.has(new URL(url).hostname)) return false
     } catch { return false }
-    window.casterFrame({action:'link',session,slot,url})
+    const request = chat ? crypto.randomUUID() : undefined
+    if (chat && request) pending.value.set(slot,{...chat,url,request,timer:window.setTimeout(() => fallback(slot),10_000)})
+    window.casterFrame({action:'link',session,slot,url,request})
     return true
   }
   function receive(event:Event) {
     const detail = (event as CustomEvent).detail
-    if (detail.hosts && (detail.remove || detail.session === session)) hosts = new Set(detail.hosts)
+    if (detail.hosts && (detail.remove || detail.session === session)) {
+      hosts = new Set(detail.hosts)
+      frameLinkHosts.value = detail.hosts
+    }
     if (detail.remove) {
-      if (detail.disabled) available.value = false
+      if (detail.disabled) {
+        available.value = false
+        for (const slot of pending.value.keys()) fallback(slot)
+      }
       for (const [id,frame] of frames.value) if (frame.owner === detail.remove) frames.value.delete(id)
       return
     }
@@ -64,18 +87,30 @@ export function useFrames(positions:Ref<number[]>, slots:Ref<string[]>, layout:R
       if (!detail.covered) window.dispatchEvent(new Event('cw-frame-visible'))
       return
     }
-    if (detail.error === 'link') return notify(t('Use a supported video or live link. Channel and playlist links are not supported.'))
+    if (detail.error === 'link') {
+      if (!detail.request) notify(t('Use a supported video or live link. Channel and playlist links are not supported.'))
+      else if (pending.value.get(detail.slot)?.request === detail.request) fallback(detail.slot)
+      return
+    }
     if (detail.error === 'save') return notify(t('Could not save the player positions.'))
     if (detail.error) return notify(t('The player could not load. Check the link or try another video.'))
     let skipped = false
     for (const item of (detail.items ?? [detail]) as Frame[]) {
       let slot = item.slot
-      if (item.restore && !vacant(slot)) slot = slots.value.slice(0,layout.value).findIndex((_,i) => vacant(i+1)) + 1
-      if (running.value || busy() || !vacant(slot) || (!item.restore && slot > layout.value)) {
-        skipped = true
+      const request = detail.request as string | undefined
+      if (request && pending.value.get(slot)?.request !== request) {
         window.casterFrame?.({action:'discard',session,token:item.token})
         continue
       }
+      const link = request ? settle(slot) : undefined
+      if (item.restore && !vacant(slot)) slot = slots.value.slice(0,layout.value).findIndex((_,i) => vacant(i+1)) + 1
+      if (running.value || busy() || !vacant(slot) || (!item.restore && slot > layout.value && (!link || layoutLocked()))) {
+        if (link) browseChatLink(link.login,link.url)
+        else skipped = true
+        window.casterFrame?.({action:'discard',session,token:item.token})
+        continue
+      }
+      if (link && slot > layout.value) layout.value = link.layout
       frames.value.set(positions.value.indexOf(slot), item)
     }
     if (skipped) notify(t('No empty slot for this player.'))
@@ -97,7 +132,8 @@ export function useFrames(positions:Ref<number[]>, slots:Ref<string[]>, layout:R
   onBeforeUnmount(() => {
     window.removeEventListener('cw-ready',open)
     window.removeEventListener('cw-frame',receive)
+    for (const slot of pending.value.keys()) settle(slot)
     if (session) window.casterFrame?.({action:'close',session})
   })
-  return {frames,at,locks,offer,close,available}
+  return {frames,at,locks,offer,close,available,pending}
 }

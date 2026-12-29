@@ -24,7 +24,7 @@ fn attribute<T: Default>(window: HWND, key: i32) -> Option<T> {
     (result >= 0).then_some(value)
 }
 
-fn covered(window: HWND) -> bool {
+pub(super) fn covered(window: HWND) -> bool {
     unsafe {
         if IsIconic(window) != 0
             || IsWindowVisible(window) == 0

@@ -150,7 +150,7 @@ onBeforeUnmount(()=>{
   <div v-show="!usersOpen" ref="log" class="guest-log" :class="fontClass" :style="{ fontFamily }" role="log" :aria-label="t('Live chat')" tabindex="0" @scroll.passive="!usersOpen && updateFollowing()">
     <div ref="rows">
       <template v-if="history.length">
-        <p v-for="line in history" :key="line.id" :data-line-id="line.id"><small v-if="showTime(line.timestamp)">{{ time.format(line.timestamp) }} </small><ChatSource v-if="line.source" :source="line.source" /><ChatBadge v-for="key in line.badge_record?.keys" :key="key" :badge="key" :subscription="line.badge_record?.subscription" fallback/><strong :style="{color:chatColor(line.color)}">{{ chatAuthor(line.author, line.author_login) }}</strong>: <ChatBody :login="login" clip-links-only :parts="chatParts(line, undefined, line.fragments?.length ? undefined : knownEmotes)"/>
+        <p v-for="line in history" :key="line.id" :data-line-id="line.id"><small v-if="showTime(line.timestamp)">{{ time.format(line.timestamp) }} </small><ChatSource v-if="line.source" :source="line.source" /><ChatBadge v-for="key in line.badge_record?.keys" :key="key" :badge="key" :subscription="line.badge_record?.subscription" fallback/><strong :style="{color:chatColor(line.color)}">{{ chatAuthor(line.author, line.author_login) }}</strong>: <ChatBody :login="login" guest-links-only :parts="chatParts(line, undefined, line.fragments?.length ? undefined : knownEmotes)"/>
         </p>
         <HistoryDivider :timestamp="history[history.length - 1]?.timestamp" />
       </template>
@@ -164,7 +164,7 @@ onBeforeUnmount(()=>{
           <ChatSource v-if="line.source" :source="line.source"/>
           <ChatBadge v-for="key in line.badges" :key="key" :badge="key" :subscription="line.subscription" fallback/>
           <strong :style="{color:chatColor(line.color)}">{{ chatAuthor(line.name, line.author_login) }}</strong>: <DeletedBody v-if="line.deleted" :text="line.text"/>
-          <ChatBody v-else :parts="chatParts(line)" :login="login" clip-links-only openable @enlarge="preview?.open($event)"/>
+          <ChatBody v-else :parts="chatParts(line)" :login="login" guest-links-only openable @enlarge="preview?.open($event)"/>
         </p>
       </template>
       <small v-if="!lines.length && state === 'ready'">{{ t('Waiting for new messages…') }}</small>

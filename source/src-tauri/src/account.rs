@@ -164,7 +164,9 @@ fn chat_may(page: &str, request: &crate::live_chat::Request) -> bool {
         )
         || matches!(request, crate::live_chat::Request::Link { url, .. }
             if url.strip_prefix("https://www.twitch.tv/").is_some_and(crate::chat::valid_login)
-                || crate::twitch::clips::clip_link(url))
+                || crate::twitch::clips::clip_link(url)
+                || url::Url::parse(url).is_ok_and(|url| url.scheme() == "https"
+                    && url.host_str().is_some_and(|host| crate::runtime::frames::link_hosts().contains(host))))
 }
 
 fn clip_preview_allowed(guest: bool, sender: messages::Window) -> bool {
@@ -1365,7 +1367,7 @@ impl Bridge {
         self.preferences_script(script);
     }
 
-    fn broadcast_chat(&self, js: String) {
+    pub(crate) fn broadcast_chat(&self, js: String) {
         self.script(js.clone());
         let _ = self.app.run_on_main_thread(move || {
             crate::chat::broadcast(&js);
@@ -1895,6 +1897,7 @@ impl Bridge {
                 url,
                 play_clip: true,
                 preview,
+                ..
             } = &request.live_chat
             {
                 if let Some(slug) = crate::twitch::clips::clip_slug(url) {
@@ -1919,6 +1922,24 @@ impl Bridge {
                             broadcaster,
                         });
                     }
+                    return true;
+                }
+            }
+            if let Link {
+                login,
+                url,
+                play_frame: true,
+                ..
+            } = &request.live_chat
+            {
+                if crate::runtime::frames::accepts_link(url) {
+                    let wall = if channel.is_some() {
+                        self.chat_wall(login)
+                    } else {
+                        wall
+                    };
+                    let detail = json!({"login":login,"url":url});
+                    self.wall_script(wall, format!("window.dispatchEvent(new CustomEvent('cw-wall-frame-link',{{detail:{detail}}}));"));
                     return true;
                 }
             }

@@ -598,10 +598,14 @@ impl Permissions {
                 .into_iter()
                 .collect::<Vec<_>>()
                 .join(", ");
-            let mut text = fmt("Receives video IDs and times from links you paste or drop from {}. Shows https://{}{} in slots and runs its player scripts at {} and {} in an isolated view. Nested frames can use the player host. Mac can ask to open a declared video link in your browser. Windows uses private profiles and may check addresses with SmartScreen.", &[&links,&f.host,&f.path,&f.sdk,&f.loader]);
+            let mut text = fmt("Receives video IDs and times when you paste, drop or click supported links from {}. Shows https://{}{} in slots and runs its player scripts at {} and {} in an isolated view. Nested frames can use the player host. Mac can ask to open a declared video link in your browser. Windows uses private profiles and may check addresses with SmartScreen.", &[&links,&f.host,&f.path,&f.sdk,&f.loader]);
             if f.controls_volume() {
                 text.push(' ');
                 text.push_str(tr("Mute all can change the player’s volume."));
+            }
+            if f.adapter.autoplay.is_some() {
+                text.push(' ');
+                text.push_str(tr("Visible players can start playback automatically."));
             }
             lines.push(PermissionLine { id: "frame", text });
         }

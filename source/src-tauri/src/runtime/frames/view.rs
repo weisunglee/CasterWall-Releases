@@ -1,6 +1,9 @@
 use super::{Bridge, Permission, Slot};
 use serde::Deserialize;
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 use tauri::Manager;
 
 #[derive(Deserialize)]
@@ -16,10 +19,34 @@ pub(super) struct Player {
     view: Rc<wry::WebView>,
     muted: Rc<Cell<bool>>,
     page: String,
+    playback: Option<Rc<Cell<bool>>>,
     #[cfg(target_os = "macos")]
     navigation: objc2::rc::Retained<super::mac::FrameNavigation>,
     #[cfg(target_os = "macos")]
     presentation: Rc<Presentation>,
+}
+
+thread_local! {
+    static PLAYBACK: RefCell<Vec<Weak<Cell<bool>>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn reserve_playback(state: &Cell<bool>, stopped: &Cell<bool>) -> bool {
+    if stopped.get() {
+        return false;
+    }
+    PLAYBACK.with_borrow_mut(|players| {
+        players.retain(|player| player.strong_count() > 0);
+        if players
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|player| player.get())
+        {
+            stopped.set(true);
+            return false;
+        }
+        state.set(true);
+        true
+    })
 }
 
 pub(super) struct Navigation {
@@ -148,6 +175,7 @@ impl Drop for Player {
         {
             let presentation = self.presentation.clone();
             let navigation = self.navigation.clone();
+            let playback = self.playback.clone();
             super::mac::revoke(&navigation);
             presentation.retired.set(true);
             if self.fullscreen() {
@@ -155,12 +183,27 @@ impl Drop for Player {
             }
             super::mac::retire(&self.view, &self.navigation, move || {
                 let _keep_policy = &navigation;
+                if let Some(state) = &playback {
+                    state.set(false);
+                }
                 if presentation.watching.get() {
                     presentation.finish();
                 }
             });
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn play(view: &wry::WebView, script: &str) -> bool {
+    use wry::WebViewExtMacOS;
+    super::mac::evaluate(&view.webview(), script);
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn play(view: &wry::WebView, script: &str) -> bool {
+    view.evaluate_script(script).is_ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -197,12 +240,16 @@ fn native_mute(view: &wry::WebView, muted: bool) -> bool {
 }
 
 #[cfg(windows)]
-fn restrict(view: &wry::WebView, navigation: Navigation) -> windows::core::Result<()> {
+fn restrict(
+    view: &wry::WebView,
+    navigation: Navigation,
+    autoplay: bool,
+) -> windows::core::Result<()> {
     use webview2_com::{take_pwstr, NavigationStartingEventHandler};
     use wry::WebViewExtWindows;
     unsafe {
         let core = view.controller().CoreWebView2()?;
-        core.Settings()?.SetIsWebMessageEnabled(false)?;
+        core.Settings()?.SetIsWebMessageEnabled(autoplay)?;
         core.add_FrameNavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
@@ -235,8 +282,16 @@ pub(in crate::runtime) fn document(
         ""
     };
     let policy=format!("default-src 'none'; sandbox allow-scripts allow-same-origin{popups}; script-src 'nonce-{nonce}' https://{}{} https://{}{}; style-src 'nonce-{nonce}'; frame-src {path}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",rights.host,rights.sdk,rights.host,rights.loader);
+    let (autoplay, report) = if rights.adapter.autoplay.is_some() {
+        (
+            "'src'",
+            "const reportPlayback = state => window.ipc?.postMessage(state);",
+        )
+    } else {
+        ("'none'", "")
+    };
     let body = format!(
-        r#"<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><style nonce="{nonce}">html,body,main,iframe{{border:0;margin:0;display:block;width:100%;height:100%;color-scheme:dark;font:menu}}</style><main data-player='{config}'><iframe id="player" inert title="Player" sandbox="allow-scripts allow-same-origin{popups}" allow="autoplay 'none'; fullscreen" allowfullscreen></iframe></main><script nonce="{nonce}">{}</script>"#,
+        r#"<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><style nonce="{nonce}">html,body,main,iframe{{border:0;margin:0;display:block;width:100%;height:100%;color-scheme:dark;font:menu}}</style><main data-player='{config}'><iframe id="player" inert title="Player" sandbox="allow-scripts allow-same-origin{popups}" allow="autoplay {autoplay}; fullscreen" allowfullscreen></iframe></main><script nonce="{nonce}">{report}{}</script>"#,
         include_str!("player.js")
     );
     (policy, body)
@@ -244,7 +299,16 @@ pub(in crate::runtime) fn document(
 
 #[cfg(windows)]
 thread_local! {
+    static AUTOPLAY_ENVIRONMENT:std::cell::OnceCell<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>=const{std::cell::OnceCell::new()};
     static ENVIRONMENT:std::cell::OnceCell<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>=const{std::cell::OnceCell::new()};
+}
+
+fn playback_position(message: &str) -> Option<u32> {
+    let seconds = message.strip_prefix("at:")?;
+    if !seconds.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    seconds.parse::<i32>().ok().map(|seconds| seconds as u32)
 }
 
 fn create(
@@ -258,7 +322,7 @@ fn create(
 ) -> Option<Player> {
     let origin = origin(window.config());
     let page = format!("{origin}/{}", crate::oauth::random().ok()?);
-    let source = rights.embed(&entry.source.id, entry.source.start, &origin);
+    let source = rights.embed(&entry.source.id, entry.start(), &origin);
     let (policy, body) = document(rights, &source, &crate::oauth::random().ok()?);
     let allowed = page.clone();
     let navigation = Navigation {
@@ -266,17 +330,36 @@ fn create(
         host: rights.host.clone(),
         source,
     };
+    let autoplay = rights.adapter.autoplay.is_some();
+    let playback = autoplay.then(|| Rc::new(Cell::new(false)));
     let muted = Rc::new(Cell::new(muted));
     let latest = muted.clone();
     let target = page.clone();
     let handle = Rc::new(std::cell::OnceCell::<std::rc::Weak<wry::WebView>>::new());
     let loaded = handle.clone();
     #[cfg(windows)]
+    let environment = if autoplay {
+        &AUTOPLAY_ENVIRONMENT
+    } else {
+        &ENVIRONMENT
+    };
+    #[cfg(windows)]
     let mut context = {
-        let folder = _bridge.default_dir().join("WebView2/isolated-players");
-        let path = if ENVIRONMENT.with(|cell| cell.get().is_none()) {
-            if folder.exists() {
-                let _ = std::fs::remove_dir_all(&folder);
+        let directory = if autoplay {
+            "isolated-autoplay-players"
+        } else {
+            "isolated-players"
+        };
+        let folder = _bridge.default_dir().join("WebView2").join(directory);
+        let path = if environment.with(|cell| cell.get().is_none()) {
+            if ENVIRONMENT.with(|cell| cell.get().is_none())
+                && AUTOPLAY_ENVIRONMENT.with(|cell| cell.get().is_none())
+            {
+                for directory in ["isolated-players", "isolated-autoplay-players"] {
+                    let _ = std::fs::remove_dir_all(
+                        _bridge.default_dir().join("WebView2").join(directory),
+                    );
+                }
             }
             std::fs::create_dir_all(&folder).ok()?;
             tempfile::Builder::new()
@@ -294,18 +377,98 @@ fn create(
         use wry::WebViewBuilderExtWindows;
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_profile_name(format!("player-{}", entry.owner))
-            .with_additional_browser_args("");
-        match ENVIRONMENT.with(|cell| cell.get().cloned()) {
+            .with_additional_browser_args(if autoplay {
+                "--autoplay-policy=no-user-gesture-required"
+            } else {
+                ""
+            });
+        match environment.with(|cell| cell.get().cloned()) {
             Some(env) => builder.with_environment(env),
             None => builder,
         }
     };
     #[cfg(not(windows))]
     let builder = wry::WebViewBuilder::new();
+    let builder = if let Some(playback) = &playback {
+        let state = Rc::downgrade(playback);
+        let stopped = entry.autoplay_stopped.clone();
+        let position = entry.position.clone();
+        let live = entry.live.clone();
+        let handle = handle.clone();
+        let page = page.clone();
+        let visible = window.clone();
+        let expected = serde_json::to_string(&page).unwrap();
+        let play_script = format!("if (location.href === {expected}) window.wallPlay?.()");
+        builder.with_ipc_handler(move |request| {
+            if request.uri().to_string() != page {
+                return;
+            }
+            let Some(state) = state.upgrade() else { return };
+            match request.body().as_str() {
+                "ready" => {
+                    state.set(false);
+                    if stopped.get()
+                        || !visible.is_visible().unwrap_or(false)
+                        || visible.is_minimized().unwrap_or(true)
+                    {
+                        return;
+                    }
+                    #[cfg(target_os = "macos")]
+                    if !visible.ns_window().is_ok_and(|window| {
+                        !window.is_null()
+                            && unsafe {
+                                (&*window.cast::<objc2_app_kit::NSWindow>())
+                                    .occlusionState()
+                                    .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+                            }
+                    }) {
+                        return;
+                    }
+                    #[cfg(windows)]
+                    if visible
+                        .hwnd()
+                        .is_ok_and(|window| super::windows::covered(window.0 as _))
+                    {
+                        return;
+                    }
+                    if let Some(view) = handle.get().and_then(Weak::upgrade) {
+                        if reserve_playback(&state, &stopped) && !play(&view, &play_script) {
+                            state.set(false);
+                        }
+                    }
+                }
+                "playing" => {
+                    stopped.set(false);
+                    state.set(true);
+                }
+                "hidden" => state.set(false),
+                "stopped" | "blocked" | "ended" => {
+                    stopped.set(true);
+                    state.set(false);
+                    if request.body() == "ended" {
+                        position.set(None);
+                    }
+                }
+                "live" => {
+                    live.set(true);
+                    position.set(None);
+                }
+                message => {
+                    if state.get() && !live.get() {
+                        if let Some(seconds) = playback_position(message) {
+                            position.set(Some(seconds));
+                        }
+                    }
+                }
+            }
+        })
+    } else {
+        builder
+    };
     let view = builder
         .with_incognito(true)
         .with_focused(false)
-        .with_autoplay(false)
+        .with_autoplay(autoplay)
         .with_bounds(bounds)
         .with_navigation_handler(move |url| url == allowed)
         .with_new_window_req_handler(|_, _| new_window())
@@ -323,11 +486,11 @@ fn create(
     #[cfg(windows)]
     {
         use wry::WebViewExtWindows;
-        ENVIRONMENT.with(|cell| {
+        environment.with(|cell| {
             cell.get_or_init(|| view.environment());
         });
         super::windows::serve(&view, &page, &policy, &body).ok()?;
-        restrict(&view, navigation).ok()?;
+        restrict(&view, navigation, autoplay).ok()?;
         if !native_mute(&view, muted.get()) {
             return None;
         }
@@ -343,8 +506,12 @@ fn create(
     )?;
     let view = Rc::new(view);
     handle.set(Rc::downgrade(&view)).ok()?;
+    if let Some(state) = &playback {
+        PLAYBACK.with_borrow_mut(|players| players.push(Rc::downgrade(state)));
+    }
     let player = Player {
         view,
+        playback,
         #[cfg(target_os = "macos")]
         navigation: delegate,
         #[cfg(target_os = "macos")]

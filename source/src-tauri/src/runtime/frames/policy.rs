@@ -43,6 +43,14 @@ pub struct Adapter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gain: Option<String>,
     unmute: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autoplay: Option<Autoplay>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Autoplay {
+    blocked: String,
 }
 
 fn domain(host: &str) -> bool {
@@ -119,6 +127,14 @@ impl Permission {
             && self.times.iter().all(|t| key(t))
             && (200..=1920).contains(&self.width)
             && (200..=1080).contains(&self.height)
+            && a.autoplay.as_ref().is_none_or(|autoplay| {
+                key(&autoplay.blocked)
+                    && autoplay.blocked != a.ready
+                    && autoplay.blocked != a.error
+                    && a.state
+                        .as_ref()
+                        .is_some_and(|state| state != &autoplay.blocked)
+            })
             && a.state
                 .as_ref()
                 .is_none_or(|s| key(s) && s != &a.ready && s != &a.error)

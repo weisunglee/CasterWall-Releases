@@ -159,8 +159,8 @@ const clipTitle = computed(() => {
 })
 const clipHeadingTitle = computed(() => clip.value?.request.preview?.title || clipProfile.value?.title || '')
 const clipAvatar = computed(() => channelAvatar(clipLogin.value) || clipProfile.value?.avatar)
-const {frames, available:framesAvailable, at:frameAt, locks, offer:offerFrame, close:closeFrame} = useFrames(positions,slots,layout,channelLocks,clipSlot,running,
-  () => !!pendingWrite || !!grow || !!drawerOpen?.value,notify)
+const {frames, available:framesAvailable, at:frameAt, locks, offer:offerFrame, close:closeFrame, pending:pendingFrames} = useFrames(positions,slots,layout,channelLocks,clipSlot,running,
+  () => !!pendingWrite || !!grow || !!drawerOpen?.value,() => layoutLocked.value,notify)
 const occupied = (slot: number) => slots.value[slot - 1] || (slot > 0 && slot === clipSlot.value ? '/clip' : !running.value && frameAt(slot) ? '/frame' : '')
 const occupiedSlots = computed(() => slots.value.map((_, i) => occupied(i + 1)))
 let version = 0
@@ -206,6 +206,15 @@ function openWallClip(event: Event) {
   openingClip = false
   clipMuted.value = false
 }
+function openWallFrameLink(event: Event) {
+  const {login,url} = (event as CustomEvent<{login:string;url:string}>).detail
+  if (ready.value && !running.value && !refuseEdit() && !allLocked.value) {
+    const slots = occupiedSlots.value.map((login,index) => login || (pendingFrames.value.has(index + 1) ? '/frame' : ''))
+    const target = vacantSlot(slots, layout.value, locks.value, clipSlot.value, layoutLocked.value)
+    if (target && offerFrame(target.index + 1, url, {login,layout:target.layout})) return
+  }
+  browseChatLink(login,url)
+}
 function receiveClipProfile(event: Event) {
   const profile = (event as CustomEvent<ClipProfile>).detail
   const request = clip.value?.request
@@ -220,10 +229,12 @@ function receiveClipProfile(event: Event) {
 }
 onMounted(() => {
   window.addEventListener('cw-wall-clip', openWallClip)
+  window.addEventListener('cw-wall-frame-link', openWallFrameLink)
   window.addEventListener('cw-clip-profile', receiveClipProfile)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('cw-wall-clip', openWallClip)
+  window.removeEventListener('cw-wall-frame-link', openWallFrameLink)
   window.removeEventListener('cw-clip-profile', receiveClipProfile)
 })
 let restoredAt = changedAt[0]

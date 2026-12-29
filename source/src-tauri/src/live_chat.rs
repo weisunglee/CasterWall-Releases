@@ -88,6 +88,8 @@ pub enum Request {
         url: String,
         #[serde(default)]
         play_clip: bool,
+        #[serde(default)]
+        play_frame: bool,
         preview: Option<ClipPreview>,
     },
     Twitch {
@@ -213,6 +215,7 @@ impl Request {
                 url,
                 play_clip,
                 preview,
+                ..
             } => {
                 crate::chat::valid_login(login)
                     && valid_web_link(url)
