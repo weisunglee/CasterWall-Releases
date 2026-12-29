@@ -41,6 +41,7 @@ mod twitch_window;
 #[cfg(any(windows, test))]
 mod update_cleanup;
 mod updates;
+mod window_opacity;
 mod window_pin;
 
 #[cfg(windows)]
@@ -163,6 +164,11 @@ fn main() {
         .on_window_event(move |window, event| {
             use tauri::Manager;
             if let tauri::WindowEvent::Resized(size) = event {
+                #[cfg(windows)]
+                if window.is_minimized().unwrap_or(false) {
+                    let wall=if window.label()=="main"{Some(account::MAIN)}else{wall_window::number(window.label())};
+                    if let Some(wall)=wall{runtime::frames::suspend(wall);}
+                }
                 let mut pending = trailing_sizes.lock().unwrap();
                 if let Some(task) = pending.remove(window.label()) { task.abort(); }
                 let window = window.clone();
@@ -250,15 +256,30 @@ fn main() {
             }
             let config = &app.config().app.windows[0];
             {
+                #[cfg(windows)]
+                let opacity_class = window_opacity::prepare_class(app);
                 let window = tauri::window::WindowBuilder::from_config(app, config)
                     .and_then(|builder| {
                         #[cfg(windows)]
-                        let builder = builder.drag_and_drop(false);
+                        let builder = {
+                            let builder = builder.drag_and_drop(false);
+                            if opacity_class.as_ref().is_some_and(|(_, registered)| *registered) {
+                                builder.window_classname(window_opacity::CLASS)
+                            } else {
+                                builder
+                            }
+                        };
                         builder
+                            .visible(false)
                             .title(format!("CasterWall {}", app.package_info().version))
                             .build()
                     })
                     .expect("failed to open viewer window");
+                #[cfg(windows)]
+                if let Some((template, _)) = opacity_class {
+                    let _ = template.destroy();
+                }
+                window_opacity::start_main(&window, account::initial_transparency(&paths.root));
                 let page = server.url();
                 let bridge = account::Bridge::start(
                     app,
@@ -287,6 +308,8 @@ fn main() {
                     move |js| bridge.script(js)
                 });
                 account::attach(view);
+                window.show().expect("failed to show viewer window");
+                let _ = window.set_focus();
                 bridge.loaded(&page);
                 bridge.chat_diagnostics.log.fields(
                     app_log::Level::Info,
@@ -381,6 +404,7 @@ fn main() {
             }
         }
         tauri::RunEvent::ExitRequested { .. } => {
+            preferences_window::flush_opacity();
             preferences_window::flush_size();
             wall_window::shutdown(app);
         }

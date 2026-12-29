@@ -202,12 +202,22 @@ fn part(part: &Part, kind: Kind, load: &Load, key: &str) -> Option<String> {
 }
 
 pub(super) fn load(kind: Kind, load: &Load) -> String {
+    with_frames(kind, load, crate::runtime::frames::enabled())
+}
+
+pub(super) fn with_frames(kind: Kind, load: &Load, enabled: bool) -> String {
     let key = serde_json::to_string(load.key).unwrap();
-    let functions = PARTS
+    let mut functions = PARTS
         .iter()
         .filter_map(|each| part(each, kind, load, &key))
         .collect::<Vec<_>>()
         .join(" ");
+    if enabled {
+        functions.push_str(&define(
+            "casterFrame",
+            &format!("frame=>{}", post(&key, "frame")),
+        ));
+    }
     match kind {
         Kind::Main => format!("{functions} {READY}"),
         Kind::Wall { .. } => format!("if (!window.casterSaveWall) {{ {functions} }} {READY}"),

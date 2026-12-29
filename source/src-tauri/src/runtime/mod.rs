@@ -1,5 +1,6 @@
 mod catalog;
 mod data;
+pub(crate) mod frames;
 mod instance;
 mod journal;
 pub mod package;
@@ -35,6 +36,7 @@ use tokio::sync::watch;
 const STALE: Duration = Duration::from_secs(6);
 
 struct Loaded {
+    original_name: String,
     name: String,
     id: String,
     version: String,
@@ -554,6 +556,7 @@ fn load(
                 .register(&item.manifest.id, &item.manifest.version);
         })
         .map(|item| Loaded {
+            original_name: item.manifest.name.clone(),
             name: localized(
                 &store::catalog(base, &item.manifest.id, locale),
                 &item.manifest.name,
@@ -1028,7 +1031,11 @@ fn snapshot(base: &Path, dir: &Path, loaded: &[Loaded], message: Option<String>)
             restart |= state == "restart";
             entry["enabled"] = item.enabled.into();
             entry["state"] = state.into();
-            entry["status"] = status.into();
+            entry["status"] = if manifest.permissions.frame.is_some() {
+                localized(&catalog, &status).into()
+            } else {
+                status.into()
+            };
             entry["error"] = error.into();
             entry["panel"] = panel;
             entry["help"] = settings_help(manifest, &catalog);
@@ -1437,6 +1444,9 @@ fn remove(bridge: &Bridge, runtime: &Runtime, id: &str) -> Result<(), String> {
     }
     if let Some(plugin) = loaded.and_then(Loaded::running) {
         plugin.stop();
+        if loaded.is_some_and(|p| p.permissions.frame.is_some()) {
+            frames::clear(bridge, id);
+        }
         plugin_diagnostic(crate::app_log::Level::Info, "stopped_for_removal", id);
         bridge.broadcast_walls(surface::cleared(id));
         runtime.journal.event(
@@ -1476,6 +1486,18 @@ pub fn handle(bridge: &Bridge, request: Value) {
                 .map(|item| item.enabled);
             let message = match store::enable(&runtime.base, &id, on) {
                 Ok(()) => {
+                    if !on {
+                        if let Some(handle) = runtime
+                            .loaded
+                            .iter()
+                            .find(|p| p.id == id && p.permissions.frame.is_some())
+                            .and_then(Loaded::running)
+                        {
+                            handle.stop();
+                            frames::clear(bridge, &id);
+                            bridge.broadcast_walls(surface::cleared(&id));
+                        }
+                    }
                     if let Some((log, old)) = crate::app_log::active()
                         .zip(before)
                         .filter(|(_, old)| *old != on)

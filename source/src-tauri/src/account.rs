@@ -395,6 +395,7 @@ fn save_player(
     let before = read_player(dir);
     star_reminder::preserve(&before, next);
     next.shortcuts = before.shortcuts.clone();
+    next.window_transparency = before.window_transparency;
     let result = crate::settings::write(&dir.join(crate::settings::PLAYER), next);
     (before, result)
 }
@@ -414,6 +415,10 @@ fn read_player(dir: &std::path::Path) -> PlayerPreferences {
         .unwrap_or_default();
     appearance::migrate(&mut player, &chat);
     player
+}
+
+pub(crate) fn initial_transparency(dir: &std::path::Path) -> crate::window_opacity::Transparency {
+    read_player(dir).window_transparency
 }
 
 pub(crate) fn initial_appearance(dir: &std::path::Path) -> (&'static str, Option<String>) {
@@ -471,6 +476,8 @@ struct PlayerPreferences {
         skip_serializing_if = "Option::is_none"
     )]
     shortcuts: Option<shortcuts::Shortcuts>,
+    #[serde(default, deserialize_with = "crate::window_opacity::read")]
+    window_transparency: crate::window_opacity::Transparency,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -510,6 +517,7 @@ impl Default for PlayerPreferences {
             theme: Theme::default(),
             appearance: None,
             shortcuts: None,
+            window_transparency: Default::default(),
             other: Default::default(),
         }
     }
@@ -1011,7 +1019,7 @@ fn settings_message(source: &str, page: &str, key: &str, body: &str) -> Option<s
     }
     let name = classify(Window::Settings, key, body)?;
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    if value.as_object()?.len() != 2 || value["key"] != key {
+    if (name != Name::Opacity && value.as_object()?.len() != 2) || value["key"] != key {
         return None;
     }
     let allowed = message(Name::Command).only(Window::Settings)?;
@@ -1560,6 +1568,14 @@ impl Bridge {
             return false;
         };
         let parsed = |wanted: Name| (name == wanted).then_some(body);
+        if name == Name::Opacity {
+            return channel
+                .zip(crate::window_opacity::Request::parse(key, body))
+                .and_then(|(login, request)| {
+                    crate::chat::change_opacity(&self.app, login, key, request)
+                })
+                .is_some();
+        }
         if let Some(Ok(view)) = parsed(Name::PinView).map(serde_json::from_str::<View>) {
             let login = view.pin_view;
             if view.key == key
@@ -2322,6 +2338,47 @@ impl Bridge {
         });
     }
 
+    fn change_main_opacity(&self, key: &str, body: &str) {
+        let Some(request) = crate::window_opacity::Request::parse(key, body) else {
+            return;
+        };
+        let Some(document) = request
+            .document
+            .clone()
+            .filter(|id| crate::preferences_window::current_document(id))
+        else {
+            return;
+        };
+        let Some(window) = self.app.get_window("main") else {
+            return;
+        };
+        let changed = request.value.is_some();
+        let Some(reply) = crate::window_opacity::update_main(&window, request) else {
+            return;
+        };
+        if changed && !reply.error {
+            let ui = self.clone();
+            let value = reply.value;
+            crate::preferences_window::stage_opacity(&self.app, move || {
+                let Some(dir) = ui.writable_dir() else { return };
+                let mut prefs = read_player(&dir);
+                if prefs.window_transparency == value {
+                    return;
+                }
+                prefs.window_transparency = value;
+                let result = crate::settings::write(&dir.join(crate::settings::PLAYER), &prefs);
+                drop(dir);
+                if result.is_err() {
+                    ui.diagnostic("settings", "opacity_write_failed");
+                    ui.preferences_script(
+                        "window.dispatchEvent(new Event('cw-settings-error'));".into(),
+                    );
+                }
+            });
+        }
+        self.preferences_script(reply.script(&document));
+    }
+
     pub(crate) fn settings_request(&self, source: &str, key: &str, body: &str) {
         if self.backup.writes_blocked() {
             return;
@@ -2332,6 +2389,10 @@ impl Bridge {
         let Some(mut value) = settings_message(source, &self.page, key, body) else {
             return;
         };
+        if value.get("opacity").is_some() {
+            self.change_main_opacity(key, body);
+            return;
+        }
         if let Some(id) = value["player_request"].as_str().filter(|id| id.len() == 36) {
             crate::preferences_window::set_document(id);
             let prefs = read_player(&self.dir.lock().unwrap());
@@ -2412,6 +2473,7 @@ impl Bridge {
             return;
         }
         if let Some(action @ ("exportsettings" | "importsettings")) = value["command"].as_str() {
+            crate::preferences_window::flush_opacity();
             self.start_backup(action == "importsettings");
             return;
         }
@@ -2791,6 +2853,12 @@ impl Bridge {
                 return;
             }
         }
+        if name == Name::Frame {
+            if let Some(msg) = crate::runtime::frames::parse(&self.key, body) {
+                crate::runtime::frames::request(self, MAIN, msg);
+            }
+            return;
+        }
         if name == Name::Press {
             if let Ok(press) = serde_json::from_str::<walls::Press>(body) {
                 if press.key == self.key {
@@ -2923,7 +2991,10 @@ impl Bridge {
                 Command::ChooseFolder if self.vault().is_none() => self.folder_result(Some(
                     crate::locale::tr("Get access to manage the local account first."),
                 )),
-                Command::ChooseFolder => self.choose_folder(),
+                Command::ChooseFolder => {
+                    crate::preferences_window::flush_opacity();
+                    self.choose_folder();
+                }
                 Command::Logout => {
                     if self.logout_requested.swap(true, Ordering::AcqRel) {
                         return;

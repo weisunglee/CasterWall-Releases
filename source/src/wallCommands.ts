@@ -8,6 +8,7 @@ export interface WallApi {
   running: ComputedRef<boolean>
   layout: Ref<number>
   clipSlot: ComputedRef<number>
+  occupiedSlots: ComputedRef<string[]>
   layoutLocked: Ref<boolean>
   layoutRefusal: (login: string, user?: boolean) => void
   slots: Ref<string[]>
@@ -73,6 +74,7 @@ export function useWallCommands(wall: WallApi) {
     if (command.kind === 'focus') return wall.select(command.slot)
     if (command.kind === 'add' && command.slot === null) return wall.choose(command.login)
     if (command.kind === 'swap') {
+      if ([command.from, command.to].some(slot=>wall.occupiedSlots.value[slot-1] === '/frame')) return
       if (wall.locks.value.has(command.from) || wall.locks.value.has(command.to)) return
       const [from, to] = wall.slots.value[command.from - 1] ? [command.from - 1, command.to - 1] : [command.to - 1, command.from - 1]
       if (from !== to && [from,to].every(i => Number.isInteger(i) && i >= 0 && i < wall.layout.value) && wall.slots.value[from]) {
@@ -94,6 +96,7 @@ export function useWallCommands(wall: WallApi) {
       return
     }
     if (command.kind !== 'volume' && wall.locks.value.has(command.slot!)) return
+    if (wall.occupiedSlots.value[index] === '/frame' && !(command.kind === 'add' && command.vacant)) return
     if (command.kind === 'remove') {
       if (!command.expected || command.expected === wall.slots.value[index]) wall.set(index, '')
       return
@@ -103,8 +106,8 @@ export function useWallCommands(wall: WallApi) {
       let placement = index
       if (command.vacant) {
         if (wall.slots.value[index] || wall.slots.value.includes(command.login)) return
-        if (wall.layoutLocked.value && wall.clipSlot.value === index + 1) {
-          const vacancy = vacantSlot(wall.slots.value, wall.layout.value, wall.locks.value, wall.clipSlot.value, true)
+        if (wall.occupiedSlots.value[index] === '/frame' || (wall.layoutLocked.value && wall.clipSlot.value === index + 1)) {
+          const vacancy = vacantSlot(wall.occupiedSlots.value, wall.layout.value, wall.locks.value, wall.clipSlot.value, true)
           if (!vacancy) return wall.layoutRefusal(command.login)
           placement = vacancy.index
         }

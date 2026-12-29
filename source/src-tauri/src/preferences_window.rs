@@ -15,6 +15,8 @@ type View = wry::WebView;
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     static DOCUMENT: RefCell<String> = const { RefCell::new(String::new()) };
+    static OPACITY_SAVE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static OPACITY_TIMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static KEY: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -39,6 +41,27 @@ pub fn flush_color() {
     }
 }
 
+pub fn stage_opacity(app: &AppHandle, save: impl FnOnce() + 'static) {
+    OPACITY_SAVE.with_borrow_mut(|pending| *pending = Some(Box::new(save)));
+    if OPACITY_TIMER.replace(true) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        let _ = app.run_on_main_thread(|| {
+            OPACITY_TIMER.set(false);
+            flush_opacity();
+        });
+    });
+}
+
+pub fn flush_opacity() {
+    if let Some(save) = OPACITY_SAVE.with_borrow_mut(Option::take) {
+        save();
+    }
+}
+
 pub fn active(key: &str) -> bool {
     !key.is_empty() && KEY.with_borrow(|current| current == key)
 }
@@ -46,6 +69,8 @@ pub fn active(key: &str) -> bool {
 pub fn set_document(id: &str) {
     if !current_document(id) {
         flush_color();
+        flush_opacity();
+        crate::window_opacity::new_settings_document();
         #[cfg(target_os = "macos")]
         color_panel::close();
         crate::runtime::discard_review();
@@ -101,6 +126,7 @@ pub fn flush_before_close(app: &AppHandle, closing_main: bool) -> bool {
 
 pub fn destroyed() {
     size::close();
+    flush_opacity();
     flush_color();
     #[cfg(target_os = "macos")]
     color_panel::close();
@@ -246,6 +272,7 @@ pub(crate) fn script(page: &str, key: &str, about: bool) -> String {
         window.casterPlugins = value => send({{plugins:{{id,value}}}});
         window.casterLoadPlayer = (request, preferences) => {{
             if(request !== id || window.casterPlayer) return;
+            Object.defineProperty(window,'__cwOpacity',{{value:Object.assign((opacity,sequence)=>send({{opacity,sequence,document:id}}),{{document:id}})}});
             window.casterPlayer = {{preferences,save:value=>send({{player_preferences:{{id,value}}}})}};
             window.dispatchEvent(new Event('cw-ready'));
         }};

@@ -162,7 +162,7 @@ pub fn attach(
     );
     #[cfg(target_os = "macos")]
     let on_load_view = view_slot.clone();
-    #[cfg(target_os = "macos")]
+    let wall_id = number(window.label()).unwrap_or(MAIN);
     let on_load_target = target.to_owned();
     let view = builder
         .with_initialization_script_for_main_only(
@@ -175,6 +175,9 @@ pub fn attach(
         .with_url(target)
         .with_ipc_handler(move |req| request(&req.uri().to_string(), req.body()))
         .with_on_page_load_handler(move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Started) && url == on_load_target {
+                crate::runtime::frames::close(wall_id);
+            }
             if matches!(event, wry::PageLoadEvent::Finished) {
                 #[cfg(target_os = "macos")]
                 if url == on_load_target {
@@ -418,6 +421,7 @@ pub fn closing(app: &tauri::AppHandle, label: &str) {
         Some(entry.bridge.clone())
     });
     if let Some(bridge) = bridge {
+        crate::runtime::frames::close(wall);
         record(app, wall);
         bridge.wall_closed(wall);
     }
@@ -637,6 +641,7 @@ pub fn destroyed(label: &str) -> bool {
     let Some(wall) = number(label) else {
         return false;
     };
+    crate::runtime::frames::close(wall);
     TRACKS.with_borrow_mut(|tracks| tracks.remove(&wall));
     FOCUSED.with_borrow_mut(|order| order.retain(|other| *other != wall));
     if let Some(entry) = VIEWS.with_borrow_mut(|views| views.remove(&wall)) {
@@ -648,6 +653,10 @@ pub fn destroyed(label: &str) -> bool {
 }
 
 pub fn shutdown(app: &tauri::AppHandle) {
+    crate::runtime::frames::close(MAIN);
+    for wall in SECONDARY {
+        crate::runtime::frames::close(wall);
+    }
     if !CLOSING.replace(true) {
         let walls: Vec<u8> = VIEWS.with_borrow(|views| views.keys().copied().collect());
         for wall in walls {

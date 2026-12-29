@@ -2,6 +2,7 @@
 import ChatChannelAvatar from './ChatChannelAvatar.vue'
 import { MonitorPlus } from 'pulsoicon-vue/icons/monitor-plus'
 import WindowPin from './WindowPin.vue'
+import DetachedWindowOpacity from './DetachedWindowOpacity.vue'
 import { t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import ContextMenu from './ContextMenu.vue'
@@ -199,11 +200,11 @@ onBeforeUnmount(() => {
 <template>
   <ContextMenu/>
   <main v-if="detachedLogin" class="detached-chat">
-    <div class="chat-heading">
+    <DetachedWindowOpacity :channel="channelTitle(detachedLogin)">
       <ChatChannelAvatar :name="channelTitle(detachedLogin)" :avatar="channelAvatar(detachedLogin)" :pending="detachedDesktop && !hasChannelProfile(detachedLogin)" :present="chatWall?.present" :patrol="chatWall?.patrol" :unavailable="!chatWall" @add="addChatChannel"/>
       <h1 tabindex="0" :title="channelTitle(detachedLogin)">{{ channelTitle(detachedLogin) }}</h1>
-      <WindowPin/>
-    </div>
+      <template #pin><WindowPin/></template>
+    </DetachedWindowOpacity>
     <WallToast v-if="toast" :key="toast.id" :item="toast" @close="toast = undefined" @select="selectNotice(toast)"/>
     <GuestChat v-if="detachedGuest" :login="detachedLogin" detached/>
     <LiveChat v-else ref="detachedChat" @profile="(...args) => profileCards?.open(...args)" :login="detachedLogin" detached/>

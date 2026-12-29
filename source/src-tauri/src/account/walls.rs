@@ -941,6 +941,7 @@ impl Bridge {
             Asked::FocusMain => self.focus_main_after_drop(wall),
             Asked::Chat(action, login) => self.chat_action(wall, action, login),
             Asked::Raid(raid, answer) => self.raid_answer(wall, &raid, answer),
+            Asked::Frame(msg) => crate::runtime::frames::request(self, wall, msg),
             Asked::Press(plugin, press) => crate::runtime::press(&plugin, &press),
             Asked::Guest(request) => self.guest_request(key, request, &view(wall)),
             Asked::Tabs { open, saved } => {

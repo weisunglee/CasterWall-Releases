@@ -31,6 +31,7 @@ use tempfile::NamedTempFile;
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, System, ZipWriter};
 
 const PATROL_AUDIO: &str = "patrol_audio";
+const WINDOW_TRANSPARENCY: &str = "window_transparency";
 const ENTRY: &str = "settings.json";
 const VERSION: u32 = 3;
 const PLUGIN_VALUES: u32 = 3;
@@ -231,6 +232,18 @@ impl Playback {
     }
 
     fn capture(p: &PlayerPreferences) -> Self {
+        let mut fields = vec![Foreign {
+            index: usize::MAX,
+            key: "shortcuts".into(),
+            json: to_raw_value(&p.shortcuts.clone().unwrap_or_else(Shortcuts::defaults)).unwrap(),
+        }];
+        if p.window_transparency != Default::default() {
+            fields.push(Foreign {
+                index: usize::MAX,
+                key: WINDOW_TRANSPARENCY.into(),
+                json: to_raw_value(&p.window_transparency).unwrap(),
+            });
+        }
         Self {
             theme: p.theme,
             appearance: p.appearance.clone(),
@@ -241,12 +254,7 @@ impl Playback {
             raid: p.raid,
             live_alert: p.live_alert,
             live_sound: p.live_sound,
-            foreign: vec![Foreign {
-                index: usize::MAX,
-                key: "shortcuts".into(),
-                json: to_raw_value(&p.shortcuts.clone().unwrap_or_else(Shortcuts::defaults))
-                    .unwrap(),
-            }],
+            foreign: fields,
         }
     }
 
@@ -261,6 +269,14 @@ impl Playback {
             raid: self.raid,
             live_alert: self.live_alert,
             live_sound: self.live_sound,
+            window_transparency: self
+                .foreign
+                .iter()
+                .find(|field| field.key == WINDOW_TRANSPARENCY)
+                .and_then(|field| serde_json::from_str(field.json.get()).ok())
+                .as_ref()
+                .and_then(crate::window_opacity::Transparency::from_value)
+                .unwrap_or_default(),
             shortcuts: self
                 .foreign
                 .iter()
@@ -533,7 +549,9 @@ impl Backup {
                         .playback
                         .foreign
                         .iter()
-                        .filter(|item| item.key != "shortcuts")
+                        .filter(|item| {
+                            !matches!(item.key.as_str(), "shortcuts" | WINDOW_TRANSPARENCY)
+                        })
                         .count(),
             ),
         ]

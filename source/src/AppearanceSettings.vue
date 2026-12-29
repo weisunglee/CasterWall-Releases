@@ -6,6 +6,10 @@ import { chatPreferencesReady, savePreferences, useChatPreferences, useTypograph
 import { findFont, loadCatalog, sizes, typography, type Target } from './appearance'
 import ThemePicker from './ThemePicker.vue'
 import FontPage from './FontPage.vue'
+import WindowOpacitySlider from './WindowOpacitySlider.vue'
+import { useWindowOpacity } from './useWindowOpacity'
+
+const { available, percent, ready, failed, request } = useWindowOpacity()
 
 const props = defineProps<{ searchChat:boolean; query:string }>()
 const emit = defineEmits<{ navigate:[] }>()
@@ -37,6 +41,11 @@ onMounted(() => loadCatalog().catch(() => {
         <button :aria-pressed="target === 'system'" @click="target='system'">{{ t('System') }}</button>
         <button :aria-pressed="target === 'chat'" @click="target='chat'">{{ t('Chat') }}</button>
       </div>
+      <template v-if="target === 'system' && available">
+        <h2>{{ t('Window transparency') }}</h2>
+        <WindowOpacitySlider :label="t('Main window transparency')" :caption="t('Main window')" :percent="percent"
+          :ready="ready" :failed="failed" @change="request" @retry="request(null)"/>
+      </template>
       <fieldset v-if="target === 'chat'" class="chat-preferences" :disabled="!chatPreferencesReady">
         <div class="row">{{ t('Twitch name colors') }}<input type="checkbox" :aria-label="t('Twitch name colors')" v-model="preferences.twitch" @change="savePreferences"></div>
         <div class="row">{{ t('Show timestamps in chat') }}<input type="checkbox" :aria-label="t('Show timestamps in chat')" v-model="preferences.timestamps" @change="savePreferences"></div>

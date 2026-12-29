@@ -13,6 +13,21 @@ fn stored(dir: &Path) -> Stored {
 }
 
 pub fn load(dir: &Path, id: &str, name: &str) -> Value {
+    if !key(name) {
+        return Value::Null;
+    }
+    read(dir, id, name)
+}
+
+pub fn frames(dir: &Path, id: &str, wall: u8) -> Value {
+    read(dir, id, &format!("@frames_{wall}"))
+}
+
+pub fn save_frames(dir: &Path, id: &str, wall: u8, value: &Value) -> Result<(), &'static str> {
+    write(dir, id, &format!("@frames_{wall}"), value)
+}
+
+fn read(dir: &Path, id: &str, name: &str) -> Value {
     let _writing = WRITING.lock().unwrap();
     stored(dir)
         .get(id)
@@ -25,6 +40,10 @@ pub fn store(dir: &Path, id: &str, name: &str, value: &Value) -> Result<(), &'st
     if !key(name) {
         return Err("request");
     }
+    write(dir, id, name, value)
+}
+
+fn write(dir: &Path, id: &str, name: &str, value: &Value) -> Result<(), &'static str> {
     let _writing = WRITING.lock().unwrap();
     let mut stored = stored(dir);
     let entries = stored.entry(id.to_owned()).or_default();
@@ -37,7 +56,7 @@ pub fn store(dir: &Path, id: &str, name: &str, value: &Value) -> Result<(), &'st
         .iter()
         .map(|(name, value)| name.len() + value.to_string().len())
         .sum();
-    if entries.len() > KEYS || size > QUOTA {
+    if entries.keys().filter(|k| key(k)).count() > KEYS || size > QUOTA {
         return Err("size");
     }
     if entries.is_empty() {

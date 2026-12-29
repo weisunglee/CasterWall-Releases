@@ -119,12 +119,21 @@ unsafe fn configure(
 ) -> Result<()> {
     let core = view.0.CoreWebView2()?;
     let target = page.to_owned();
+    let started = login
+        .zip(Some(key))
+        .map(|(login, key)| (login.to_owned(), key.to_owned()));
     core.add_NavigationStarting(
         &NavigationStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
                 let mut uri = Default::default();
                 args.Uri(&mut uri)?;
-                args.SetCancel(take_pwstr(uri) != target)?;
+                let allowed = take_pwstr(uri) == target;
+                args.SetCancel(!allowed)?;
+                if allowed {
+                    if let Some((login, key)) = &started {
+                        crate::chat::invalidate_opacity(login, key);
+                    }
+                }
             }
             Ok(())
         })),
@@ -163,6 +172,7 @@ unsafe fn configure(
         login.map(str::to_owned),
         bridge.clone(),
     );
+    let opacity_target = (login.clone(), key.clone(), page.clone());
     core.add_WebMessageReceived(
         &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
@@ -190,6 +200,7 @@ unsafe fn configure(
         })),
         &mut 0,
     )?;
+
     let script = HSTRING::from(init);
     let ui = bridge.clone();
     core.add_NavigationCompleted(
@@ -207,6 +218,17 @@ unsafe fn configure(
             ui.diagnostic("chat_route", "finished");
             if let Some(core) = core {
                 core.ExecuteScript(&script, None)?;
+                if let (Some(login), key, page) = &opacity_target {
+                    if let Some(opacity) = crate::chat::bind_opacity(login, key, page) {
+                        core.ExecuteScript(
+                            &HSTRING::from(opacity.replace(
+                                "window.ipc.postMessage",
+                                "window.chrome.webview.postMessage",
+                            )),
+                            None,
+                        )?;
+                    }
+                }
             }
             Ok(())
         })),

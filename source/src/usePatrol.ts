@@ -134,8 +134,8 @@ export function usePatrol(initial: Wall) {
     savedSlots.value = reorder(savedSlots.value)
   }
 
-  function resize(size: number) {
-    const plan = !running.value && size < layout.value && compactOrder(slots.value, layout.value, locks.value)
+  function resize(size: number, occupied = slots.value, locked = locks.value) {
+    const plan = !running.value && size < layout.value && compactOrder(occupied, layout.value, locked)
     if (!running.value) largerSlot.value = restoreLargerSlot(size, largerSlot.value)
     if (plan) reorderSlots(plan)
     layout.value = size
@@ -167,17 +167,17 @@ export function usePatrol(initial: Wall) {
     seconds.value = wall.seconds
   }
 
-  function load(wall:Wall) {
+  function load(wall:Wall, protectedSlots = locks.value) {
     largerSlot.value = wall.largerSlot
     silence()
-    const locked = [...locks.value].filter(slot => slot <= wall.layout)
+    const locked = [...protectedSlots].filter(slot => slot <= wall.layout)
     if (locked.length) {
       const occupied = new Set(locked.map(slot => slots.value[slot - 1]))
       const displaced = []
       const free = []
       for (let i = 0; i < wall.layout; i++) {
         const login = wall.slots[i]
-        if (locks.value.has(i + 1)) {
+        if (protectedSlots.has(i + 1)) {
           if (login) displaced.push({login, audio:wall.audio[i], manual:wall.manual[i]})
         } else if (!login || occupied.has(login)) {
           wall.slots[i] = wall.manual[i] = ''
@@ -185,7 +185,7 @@ export function usePatrol(initial: Wall) {
         }
       }
       for (let i = 0; i < wall.layout; i++) {
-        if (!locks.value.has(i + 1)) occupied.add(wall.slots[i])
+        if (!protectedSlots.has(i + 1)) occupied.add(wall.slots[i])
       }
       for (const entry of displaced) {
         if (occupied.has(entry.login)) continue
@@ -198,7 +198,7 @@ export function usePatrol(initial: Wall) {
       }
     }
     for (let i = 0; i < 64; i++) {
-      if (i < wall.layout && !locks.value.has(i + 1)) continue
+      if (i < wall.layout && !protectedSlots.has(i + 1)) continue
       wall.slots[i] = slots.value[i]
       wall.audio[i] = tileAudio.value[i]
       wall.manual[i] = manual.value[i]

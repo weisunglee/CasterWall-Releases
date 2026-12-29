@@ -46,6 +46,9 @@ pub trait Shell: Send + Sync {
         self.page(super::wall::dispatch(&command));
         Ok(())
     }
+    fn frame(&self, id: &str, request: &Value) -> Result<Value, &'static str> {
+        super::frames::reply(self.bridge(), id, request)
+    }
     fn changed(&self);
     fn secret(&self, id: &str, action: Secret) -> Result<Option<String>, &'static str>;
     fn set(&self, id: &str, key: &str, value: Value) -> Result<(), &'static str>;
@@ -407,6 +410,9 @@ impl Host {
                 }
                 shell.command(command)?;
                 Ok(json!({}))
+            }),
+            Some("frame") => self.desk(self.permissions.frame.is_some(), |shell| {
+                shell.frame(&self.id, request)
             }),
             Some("tiles") => self.desk(self.permissions.wall, |shell| {
                 let tiles = surface::tiles(&self.id, request).ok_or("request")?;
@@ -877,6 +883,7 @@ pub fn start(
     let report = Arc::new(Mutex::new(Report::default()));
     let (shell, journal) = (services.shell.clone(), services.journal.clone());
     let fallback = journal.clone();
+    let frames = permissions.frame.is_some();
     let host = Host::new(id, permissions, report.clone(), events.clone(), services);
     let (gate, gesture) = (host.gate.clone(), host.gesture.clone());
     let _ = events.send(json!({"event":"start","api":API,"locale":locale,"features":["chat","follows","channels","rules","vacant","wall_ready","grow"]}));
@@ -904,6 +911,11 @@ pub fn start(
                     report.tiles.take().is_some()
                 };
                 if let Some(shell) = shell {
+                    if frames {
+                        if let Some(bridge) = shell.bridge() {
+                            super::frames::clear(bridge, &name);
+                        }
+                    }
                     if marked {
                         shell.walls(surface::cleared(&name));
                     }

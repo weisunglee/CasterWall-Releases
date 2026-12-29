@@ -660,6 +660,7 @@ pub(super) enum Asked {
     Chat(crate::chat::Action, String),
     Raid(String, RaidChoice),
     Press(String, String),
+    Frame(crate::runtime::frames::Message),
     Guest(crate::guest::Request),
     Tabs { open: Layout, saved: Layout },
     AudioFocus(super::AudioFocusRequest),
@@ -715,6 +716,7 @@ pub(super) fn asked(
             .ok()
             .filter(|request| request.key == key)
             .map(|request| Asked::Raid(request.raid, request.answer)),
+        Name::Frame => crate::runtime::frames::parse(key, body).map(Asked::Frame),
         Name::Press => serde_json::from_str::<Press>(body)
             .ok()
             .filter(|press| press.key == key)
@@ -781,6 +783,7 @@ pub(super) fn asked(
         | Name::ColorPanel
         | Name::PlayerRequest
         | Name::DismissUpdate
+        | Name::Opacity
         | Name::Plugins => None,
     }
     .unwrap_or(Asked::Refused)

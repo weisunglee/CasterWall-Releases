@@ -19,6 +19,7 @@ pub(crate) enum Name {
     PinView,
     ChatSources,
     Pin,
+    Opacity,
     ChatPreferences,
     RecentEmotes,
     LiveChat,
@@ -26,6 +27,7 @@ pub(crate) enum Name {
     Tabs,
     Chat,
     Press,
+    Frame,
     Raid,
     Send,
     RenameWall,
@@ -71,7 +73,7 @@ const EVERY_CHAT: &[(Window, usize)] = &[
     (Window::GuestChat, CHAT),
 ];
 
-pub(crate) const MESSAGES: [Message; 30] = [
+pub(crate) const MESSAGES: [Message; 32] = [
     Message {
         name: Name::Guest,
         required: &["nonce", "guest"],
@@ -116,6 +118,17 @@ pub(crate) const MESSAGES: [Message; 30] = [
         required: &["pin"],
         optional: &[],
         from: EVERY_CHAT,
+        only: &[],
+    },
+    Message {
+        name: Name::Opacity,
+        required: &["opacity", "sequence"],
+        optional: &["document"],
+        from: &[
+            (Window::Chat, 160),
+            (Window::GuestChat, 160),
+            (Window::Settings, 224),
+        ],
         only: &[],
     },
     Message {
@@ -177,6 +190,13 @@ pub(crate) const MESSAGES: [Message; 30] = [
         required: &["plugin", "press"],
         optional: &[],
         from: &[(Window::Main, 512), (Window::Wall, 512)],
+        only: &[],
+    },
+    Message {
+        name: Name::Frame,
+        required: &["frame"],
+        optional: &[],
+        from: &[(Window::Main, 8 * KB), (Window::Wall, 8 * KB)],
         only: &[],
     },
     Message {

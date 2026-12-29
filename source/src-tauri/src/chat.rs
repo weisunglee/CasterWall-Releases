@@ -81,6 +81,8 @@ pub enum Stage {
 struct Mount {
     key: String,
     stage: Stage,
+    opacity: crate::window_opacity::State,
+    opacity_document: Option<String>,
 }
 
 pub(crate) fn script(guest: bool, source: &str, key: &str, login: &str) -> String {
@@ -107,6 +109,65 @@ pub(crate) fn stage(login: &str, key: &str) -> Option<Stage> {
 
 pub(crate) fn with_mounted<T>(login: &str, key: &str, deliver: impl FnOnce() -> T) -> Option<T> {
     matches!(stage(login, key), Some(Stage::Mounted)).then(deliver)
+}
+
+pub fn change_opacity(
+    app: &tauri::AppHandle,
+    login: &str,
+    key: &str,
+    request: crate::window_opacity::Request,
+) -> Option<()> {
+    use tauri::Manager;
+    if !detached(login) || stage(login, key).is_none() {
+        return None;
+    }
+    let window = app.get_window(&format!("chat-{login}"))?;
+    let document = request.document.clone()?;
+    let mut state = MOUNTS.with_borrow(|mounts| {
+        let mount = mounts.get(login)?;
+        (mount.opacity_document.as_deref() == Some(&document)).then_some(mount.opacity)
+    })?;
+    let reply = state.update(request, |value| {
+        crate::window_opacity::apply(&window, value)
+    })?;
+    MOUNTS.with_borrow_mut(|mounts| {
+        mounts
+            .get_mut(login)
+            .filter(|mount| mount.key == key)?
+            .opacity = state;
+        Some(())
+    })?;
+    evaluate(login, &reply.script(&document));
+    Some(())
+}
+
+pub fn invalidate_opacity(login: &str, key: &str) {
+    MOUNTS.with_borrow_mut(|mounts| {
+        if let Some(mount) = mounts.get_mut(login).filter(|mount| mount.key == key) {
+            mount.opacity_document = None;
+        }
+    });
+}
+
+pub fn opacity_script(page: &str, key: &str, document: &str) -> String {
+    let page = serde_json::json!(page);
+    let key = serde_json::json!(key);
+    let document = serde_json::json!(document);
+    format!("if(self===top && location.href==={page} && !window.__cwOpacity){{const id={document};Object.defineProperty(window,'__cwOpacity',{{value:Object.assign((opacity,sequence)=>window.ipc.postMessage(JSON.stringify({{key:{key},opacity,sequence,document:id}})),{{document:id}})}});window.dispatchEvent(new Event('cw-ready'));}}")
+}
+
+pub fn bind_opacity(login: &str, key: &str, page: &str) -> Option<String> {
+    let document = crate::oauth::random().ok()?;
+    MOUNTS.with_borrow_mut(|mounts| {
+        let mount = mounts.get_mut(login).filter(|mount| mount.key == key)?;
+        if mount.opacity_document.is_some() {
+            return None;
+        }
+        let script = opacity_script(page, key, &document);
+        mount.opacity_document = Some(document);
+        mount.opacity.new_document();
+        Some(script)
+    })
 }
 
 fn confirm_mount(login: &str, key: &str) -> Option<()> {
@@ -229,9 +290,12 @@ pub fn apply(
             }
             bridge.diagnostic("chat_window", "requested");
             #[cfg(not(windows))]
-            let builder = crate::account::chat_builder()
+            let webview_builder = crate::account::chat_builder()
                 .ok_or(crate::locale::tr("Could not find the viewer window."))?;
-            let window = tauri::window::WindowBuilder::new(app, &label)
+            let builder = tauri::window::WindowBuilder::new(app, &label);
+            #[cfg(windows)]
+            let builder = builder.window_classname(crate::window_opacity::CLASS);
+            let window = builder
                 .visible(false)
                 .title(title(login, crate::locale::current()))
                 .inner_size(380., 640.)
@@ -268,6 +332,8 @@ pub fn apply(
                     ));
                 }
             }
+            let opacity =
+                crate::window_opacity::start(&window, crate::window_opacity::main_value());
             let guest = bridge.guest_mode();
             let suffix = if guest { "&guest=1" } else { "" };
             let chat_page = format!("{page}?chat={login}{suffix}");
@@ -287,6 +353,8 @@ pub fn apply(
                     Mount {
                         key: key.clone(),
                         stage: Stage::Pending,
+                        opacity: crate::window_opacity::State::new(opacity),
+                        opacity_document: None,
                     },
                 )
             });
@@ -314,9 +382,10 @@ pub fn apply(
                 let app_handle = app.clone();
                 let on_load = bridge.clone();
                 let loaded_login = login.to_owned();
+                let loaded_key = key.clone();
                 let on_request = bridge.clone();
                 let channel = login.to_owned();
-                let result = builder
+                let result = webview_builder
                     .with_initialization_script_for_main_only(&initial_bridge, true)
                     .with_on_page_load_handler(move |event, url| {
                         if url != loaded_page {
@@ -326,17 +395,23 @@ pub fn apply(
                             return;
                         }
                         if matches!(event, wry::PageLoadEvent::Started) {
+                            invalidate_opacity(&loaded_login, &loaded_key);
                             on_load.diagnostic("chat_route", "started");
                         }
                         if matches!(event, wry::PageLoadEvent::Finished) {
                             on_load.diagnostic("chat_route", "finished");
                             let login = loaded_login.clone();
                             let init = init.clone();
+                            let key = loaded_key.clone();
+                            let opacity = bind_opacity(&login, &key, &url);
                             let on_load = on_load.clone();
                             let _ = app_handle.run_on_main_thread(move || {
                                 on_load.diagnostic(
                                     "chat_bridge",
-                                    if evaluate(&login, &init) {
+                                    if stage(&login, &key).is_some() && evaluate(&login, &init) {
+                                        if let Some(script) = opacity {
+                                            evaluate(&login, &script);
+                                        }
                                         "evaluated"
                                     } else {
                                         "evaluation_failed"

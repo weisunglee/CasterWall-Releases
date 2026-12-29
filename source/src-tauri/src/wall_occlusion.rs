@@ -38,6 +38,13 @@ fn update(window: &NSWindow, view: &wry::WebView, target: &str) {
     let covered = !window
         .occlusionState()
         .contains(NSWindowOcclusionState::Visible);
+    if covered {
+        let wall = target
+            .split_once("?wall=")
+            .and_then(|(_, id)| id.parse().ok())
+            .unwrap_or(crate::account::MAIN);
+        crate::runtime::frames::suspend(wall);
+    }
     let target = serde_json::to_string(target).expect("serialize wall URL");
     let _ = view.evaluate_script(&format!(
         "if (location.href === {target}) {{ window.cwWallOccluded = {covered}; window.dispatchEvent(new Event('cw-wall-occlusion')); }}"

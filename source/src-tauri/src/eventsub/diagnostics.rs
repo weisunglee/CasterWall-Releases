@@ -135,16 +135,28 @@ impl ChatDiagnostics {
     pub(super) fn queue(&self, plan: &Plan, registry: &Registry, pacing: Duration) {
         let mut data = self.data.lock().unwrap();
         data.subscriptions = registry.active.len();
+        let now = tokio::time::Instant::now();
+        let mut earliest = None;
         data.queue = plan
             .rooms
             .keys()
             .filter(|id| {
                 let key = (0, (*id).clone());
-                !registry.active.contains_key(&key)
-                    && !registry.blocked.contains_key(*id)
-                    && !registry.exhausted(&key)
+                if registry.revoked
+                    || registry.active.contains_key(&key)
+                    || registry.blocked.contains_key(*id)
+                    || registry.exhausted(&key)
+                {
+                    return false;
+                }
+                let retry = registry.retries.get(&key).copied().unwrap_or(now);
+                earliest = Some(
+                    earliest.map_or(retry, |previous: tokio::time::Instant| previous.min(retry)),
+                );
+                true
             })
             .count();
+        let pacing = pacing.max(earliest.unwrap_or(now).saturating_duration_since(now));
         data.pacing_until_ms = Utc::now().timestamp_millis() + pacing.as_millis() as i64;
     }
 
@@ -154,6 +166,8 @@ impl ChatDiagnostics {
         }
         let level = match code {
             "request_failed"
+            | "chat_control_denied"
+            | "chat_control_revoked"
             | "denied"
             | "capacity"
             | "conflict_reconnecting"
@@ -175,23 +189,50 @@ impl ChatDiagnostics {
         }
     }
 
-    pub(super) fn rate(&self, duration: Option<Duration>) {
+    pub(super) fn throttled(&self, duration: Duration) {
+        self.record_rate("create_throttled", None, Some(duration), None);
+    }
+
+    pub(super) fn rate(&self, duration: Duration, backoff: Option<Duration>, shared: bool) {
+        self.record_rate(
+            if shared {
+                "rate_limited"
+            } else {
+                "topic_rate_limited"
+            },
+            Some(duration),
+            backoff,
+            Some(shared),
+        );
+    }
+
+    fn record_rate(
+        &self,
+        code: &'static str,
+        server: Option<Duration>,
+        backoff: Option<Duration>,
+        shared: Option<bool>,
+    ) {
         let mut data = self.data.lock().unwrap();
         if data.rate_limits.len() == 16 {
             data.rate_limits.pop_front();
         }
-        data.rate_limits.push_back(json!({"at_ms":Utc::now().timestamp_millis(),"http_status":429,"retry_after_seconds":duration.map(|value| value.as_secs())}));
+        data.rate_limits.push_back(json!({
+            "at_ms": Utc::now().timestamp_millis(),
+            "http_status": 429,
+            "retry_after_seconds": server.map(|duration| duration.as_secs()),
+            "backoff_seconds": backoff.map(|duration| duration.as_secs()),
+            "shared": shared,
+        }));
         data.last_http_status = Some(429);
         drop(data);
         self.log.event(
             Level::Warn,
             "eventsub",
-            if duration.is_some() {
-                "rate_limited"
-            } else {
-                "capacity"
-            },
-            duration.map(|value| ("retry_after_seconds", value.as_secs())),
+            code,
+            server
+                .map(|value| ("retry_after_seconds", value.as_secs()))
+                .or_else(|| backoff.map(|value| ("backoff_seconds", value.as_secs()))),
         );
     }
 

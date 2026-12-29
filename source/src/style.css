@@ -1023,3 +1023,51 @@ html:has(.pane-resize-shield) { user-select: none; }
 @media (max-width: 680px) {
   .pane-resize { display: none; }
 }
+
+main:has(.frame-surface) .app-notice-stack:has(.app-notice) {
+  bottom: 4px;
+  width: min(600px, 48vw);
+  max-height: clamp(26px, calc(50vh - 332px), 52px);
+  overflow: auto;
+  pointer-events: auto;
+}
+main:has(.frame-surface) .app-notice { padding-block: 4px; }
+.workspace:has(.frame-surface) .wall-toast {
+  bottom: 2px;
+  max-height: clamp(26px, calc(50vh - 332px), 50px);
+  overflow: auto;
+}
+main:has(.app-notice-stack .app-notice) .workspace:has(.frame-surface) .wall-toast {
+  left: 4px;
+  transform: none;
+  max-width: 43%;
+}
+.drag-ghost.docked {
+  inset: auto auto 4px 8px;
+  max-width: 42vw;
+}
+.drag-ghost.docked > div { max-width: 38vw; }
+.drag-ghost.docked .group-preview { display: inline-grid; margin: 0 4px; width: 36px; height: 24px; }
+@media (max-width: 680px) {
+  .workspace:has(.frame-surface).expanded #channels, .workspace:has(.frame-surface) #channels.menu-open {
+    bottom: auto;
+    max-height: 55vh;
+    overflow: auto;
+  }
+}
+@media (max-height: 710px) {
+  main:has(.frame-surface) .app-notice-stack:has(.app-notice),
+  .workspace:has(.frame-surface) .wall-toast {
+    bottom: 1px;
+    max-height: 21px;
+  }
+  main:has(.frame-surface) .app-notice, .workspace:has(.frame-surface) .wall-toast {
+    line-height: 18px;
+    padding-block: 0;
+  }
+}
+
+@media (max-height: 750px) {
+  main:has(.frame-surface) .app-notice { padding-block: 0; line-height: 18px; }
+  main:has(.frame-surface) .app-notice button { min-height: 18px; height: 18px; padding-block: 0; line-height: 18px; }
+}

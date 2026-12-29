@@ -20,6 +20,8 @@ const CATALOG_LIMIT: u64 = 256 << 10;
 #[serde(default, deny_unknown_fields)]
 pub struct Permissions {
     pub hosts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<super::frames::Permission>,
     pub loopback: bool,
     pub secrets: bool,
     pub playlists: bool,
@@ -362,7 +364,7 @@ fn label(label: &str) -> bool {
         && !label.ends_with('-')
 }
 
-fn pattern(host: &str) -> bool {
+pub(super) fn pattern(host: &str) -> bool {
     let name = host.strip_prefix("*.").unwrap_or(host);
     let labels: Vec<&str> = name.split('.').collect();
     host.len() <= 253
@@ -493,6 +495,14 @@ impl Manifest {
         }) {
             return Err(Fault::Settings);
         }
+        if self
+            .permissions
+            .frame
+            .as_ref()
+            .is_some_and(|f| self.format < 2 || self.privacy.trim().is_empty() || !f.valid())
+        {
+            return Err(Fault::Hosts);
+        }
         let hosts = &self.permissions.hosts;
         if hosts.len() > 16
             || !hosts.iter().all(|host| pattern(host))
@@ -539,6 +549,7 @@ impl Permissions {
 
     pub(super) fn additions(&self, old: &Self) -> Self {
         Self {
+            frame: self.frame.clone().filter(|_| self.frame != old.frame),
             hosts: self
                 .hosts
                 .iter()
@@ -578,6 +589,22 @@ impl Permissions {
 
     pub fn summary(&self) -> Vec<PermissionLine> {
         let mut lines = Vec::new();
+        if let Some(f) = &self.frame {
+            let links = f
+                .links
+                .iter()
+                .map(|r| r.host.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut text = fmt("Receives video IDs and times from links you paste or drop from {}. Shows https://{}{} in slots and runs its player scripts at {} and {} in an isolated view. Nested frames can use the player host. Mac can ask to open a declared video link in your browser. Windows uses private profiles and may check addresses with SmartScreen.", &[&links,&f.host,&f.path,&f.sdk,&f.loader]);
+            if f.controls_volume() {
+                text.push(' ');
+                text.push_str(tr("Mute all can change the player’s volume."));
+            }
+            lines.push(PermissionLine { id: "frame", text });
+        }
         if !self.hosts.is_empty() {
             lines.push(PermissionLine {
                 id: "hosts",

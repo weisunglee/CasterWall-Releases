@@ -8,17 +8,19 @@ const plain = 'text/plain'
 export const slotDrag = 'application/x-casterwall-slot'
 export const followedChannelDrag = 'application/x-casterwall-channel'
 
-function readChannel(data: DataTransfer) {
+function readLink(data: DataTransfer) {
   const list = data.getData(uri)
   const lines = list ? list.split(/[\r\n]+/).map(line => line.trim()).filter(line => line && !line.startsWith('#'))
     : [data.getData(plain).trim()]
-  const value = lines[0]
-  if (lines.length !== 1 || !/^https:\/\/(?:www\.)?twitch\.tv\/[a-z0-9_]+\/?(?:[?#][^\s]*)?$/i.test(value)) return ''
+  return lines.length === 1 ? lines[0] : ''
+}
+function readChannel(value:string) {
+  if (!/^https:\/\/(?:www\.)?twitch\.tv\/[a-z0-9_]+\/?(?:[?#][^\s]*)?$/i.test(value)) return ''
   return parseChannel(value)
 }
 
 export function useChannelLinks(wall: Readonly<Ref<HTMLElement | null>>, locked: (slot:number) => boolean, enabled: () => boolean,
-  place: (slot: number, login: string) => void, canAdd: () => boolean, add: (login: string) => void, move: (slot: number, token: string) => void) {
+  place: (slot: number, login: string, url?:string) => void, canAdd: () => boolean, add: (login: string) => void, move: (slot: number, token: string) => void) {
   const target = ref(0)
   const background = ref(false)
   let local = false
@@ -50,7 +52,8 @@ export function useChannelLinks(wall: Readonly<Ref<HTMLElement | null>>, locked:
     const slot = slotAt(tile)
     if (!slot || locked(slot) || (!empty && !tile.closest('.tile.focused'))) return
     event.preventDefault()
-    place(slot, readChannel(event.clipboardData))
+    const url = readLink(event.clipboardData)
+    place(slot, readChannel(url),url)
   }
   function preview(element: Element, followed = false, timed = true, slotOnly = false) {
     clear()
@@ -59,12 +62,12 @@ export function useChannelLinks(wall: Readonly<Ref<HTMLElement | null>>, locked:
     background.value = !slotOnly && element === wall.value && available() && !zoomed.value
     if (timed && (target.value || background.value)) timer = window.setTimeout(clear, 1200)
   }
-  function commit(login: () => string) {
+  function commit(login: () => string, url?:string) {
     const slot = target.value
     const addToWall = background.value && canAdd()
     clear()
     if (slot && !locked(slot)) {
-      place(slot, login())
+      place(slot, login(),url)
       return true
     }
     if (addToWall) add(login())
@@ -95,8 +98,9 @@ export function useChannelLinks(wall: Readonly<Ref<HTMLElement | null>>, locked:
     } else {
       const followed = data.types.includes(followedChannelDrag) && !local
       const accepted = target.value || (background.value && canAdd())
-      const login = accepted ? readChannel(data) : ''
-      commit(() => login)
+      const url = accepted ? readLink(data) : ''
+      const login = readChannel(url)
+      commit(() => login,url)
       if (followed && login && new URLSearchParams(location.search).has('wall')) window.casterAccount?.('focusmain')
     }
   }

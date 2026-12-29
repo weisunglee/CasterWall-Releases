@@ -4,7 +4,7 @@ use crate::{
     twitch::{Api, Session},
 };
 use futures_util::{stream::FuturesUnordered, StreamExt};
-use reqwest::{Method, StatusCode};
+use reqwest::{header::HeaderMap, Method, StatusCode};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -23,6 +23,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, Web
 #[path = "composer_badges.rs"]
 mod composer_badges;
 
+const RECONNECT_STABLE: Duration = Duration::from_secs(10);
 const ENDPOINT: &str = "wss://eventsub.wss.twitch.tv/ws";
 const NOTICES: [&str; 1] = ["channel.chat.notification"];
 const TOPICS: [&str; 4] = [
@@ -104,6 +105,16 @@ impl Plan {
         } else {
             self.rooms.contains_key(&key.1)
         }
+    }
+    fn wants_create(&self, key: &Key, owner: Option<&Weak<Mutex<Room>>>) -> bool {
+        self.contains(key)
+            && owner.is_none_or(|owner| {
+                self.rooms.get(&key.1).is_some_and(|rooms| {
+                    rooms
+                        .values()
+                        .any(|room| owner.as_ptr() == Arc::as_ptr(room))
+                })
+            })
     }
     fn empty(&self) -> bool {
         self.rooms.is_empty() && self.raids.channels.is_empty() && self.whispers.is_none()
@@ -620,22 +631,40 @@ const TERMINAL_SOCKET_STATES: &[&str] = &[
 
 const SUBSCRIPTIONS: &str = "eventsub/subscriptions";
 
-async fn delete_subscriptions(api: &Api, auth: &Session, ids: HashSet<String>) -> usize {
-    use futures_util::stream;
-    stream::iter(ids)
+async fn delete_subscriptions(
+    api: &Api,
+    auth: &Session,
+    ids: HashSet<String>,
+    sweep: &Sweep,
+) -> usize {
+    let mut requests = futures_util::stream::iter(ids)
         .map(|id| async move {
+            if sweep
+                .limited_until()
+                .is_some_and(|until| until > Instant::now())
+            {
+                return None;
+            }
             api.chat_request(auth, Method::DELETE, SUBSCRIPTIONS)
                 .query(&[("id", id)])
                 .send_helix()
                 .await
-                .is_ok_and(|response| {
-                    response.status().is_success() || response.status() == StatusCode::NOT_FOUND
-                })
+                .ok()
         })
-        .buffer_unordered(32)
-        .filter(|deleted| std::future::ready(*deleted))
-        .count()
-        .await
+        .buffer_unordered(32);
+    let mut deleted = 0;
+    while let Some(response) = requests.next().await {
+        let Some(response) = response else { continue };
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            let duration = retry_delay(&response).unwrap_or(Duration::from_secs(10));
+            sweep.limit(Instant::now() + duration);
+            break;
+        }
+        if response.status().is_success() || response.status() == StatusCode::NOT_FOUND {
+            deleted += 1;
+        }
+    }
+    deleted
 }
 
 async fn stale_subscriptions(
@@ -707,32 +736,35 @@ struct Sweep {
 #[derive(Default)]
 struct SweepState {
     running: Option<watch::Receiver<()>>,
-    last: [Option<Instant>; 2],
+    last: Option<Instant>,
     limited_until: Option<Instant>,
 }
 
 impl Sweep {
-    async fn clean(
-        &self,
-        api: &Api,
-        auth: &Session,
-        diagnostics: &ChatDiagnostics,
-        recovery: bool,
-    ) {
+    fn limited_until(&self) -> Option<Instant> {
+        self.state.lock().unwrap().limited_until
+    }
+
+    fn limit(&self, until: Instant) {
+        let mut state = self.state.lock().unwrap();
+        state.limited_until = Some(
+            state
+                .limited_until
+                .map_or(until, |current| current.max(until)),
+        );
+    }
+
+    async fn clean(&self, api: &Api, auth: &Session, diagnostics: &ChatDiagnostics) {
         let requested = Instant::now();
-        let index = usize::from(recovery);
         let _completion = loop {
             let mut running = {
                 let mut state = self.state.lock().unwrap();
                 match &state.running {
                     Some(active) if active.has_changed().is_ok() => active.clone(),
                     _ => {
-                        if state.last[index].is_some_and(|last| last >= requested)
-                            || (!recovery
-                                && state.last[0].is_some_and(|last| {
-                                    last.elapsed() < Duration::from_millis(250)
-                                }))
-                        {
+                        if state.last.is_some_and(|last| {
+                            last >= requested || last.elapsed() < Duration::from_secs(60)
+                        }) {
                             return;
                         }
                         if state
@@ -788,10 +820,9 @@ impl Sweep {
             deleted == found
         })
         .await;
-        {
-            let mut state = self.state.lock().unwrap();
-            state.last[index] = Some(Instant::now());
-            state.limited_until = limited_until;
+        self.state.lock().unwrap().last = Some(Instant::now());
+        if let Some(until) = limited_until {
+            self.limit(until);
         }
         if !matches!(result, Ok(true)) {
             cleanup_log(diagnostics, "stale_cleanup_incomplete", None);
@@ -811,42 +842,47 @@ fn cleanup_log(diagnostics: &ChatDiagnostics, code: &'static str, count: Option<
 enum Outcome {
     Added(String, Option<(u64, u64)>),
     Deleted,
-    Wait(Duration),
-    Capacity,
+    Wait(Duration, WaitScope),
+    Throttled,
+    Superseded,
     Conflict,
     Denied(u16),
     Retry(u16),
 }
 
-fn rate_delay(seconds: u64) -> u64 {
-    seconds.clamp(5, 65)
+enum WaitScope {
+    Shared,
+    Topic,
+    Fallback,
 }
 
 fn retry_delay(response: &reqwest::Response) -> Option<Duration> {
-    let seconds = |name: &str| {
-        response
-            .headers()
-            .get(name)?
-            .to_str()
-            .ok()?
-            .parse::<u64>()
+    retry_headers(response.headers(), chrono::Utc::now().timestamp())
+}
+
+fn retry_headers(headers: &HeaderMap, now: i64) -> Option<Duration> {
+    let value = |name: &str| headers.get(name)?.to_str().ok();
+    let seconds = |name: &str| value(name)?.parse::<i64>().ok().filter(|value| *value >= 0);
+    let date = |name: &str| {
+        chrono::DateTime::parse_from_rfc2822(value(name)?)
             .ok()
+            .map(|value| value.timestamp())
     };
-    seconds("retry-after")
-        .map(|value| value.clamp(1, 65))
-        .or_else(|| {
-            let remaining = seconds("ratelimit-remaining");
-            if remaining.is_some_and(|value| value > 0) {
-                return None;
-            }
-            seconds("ratelimit-reset").map(|when| {
-                rate_delay(
-                    when.saturating_sub(chrono::Utc::now().timestamp() as u64)
-                        .saturating_add(1),
-                )
-            })
-        })
-        .map(Duration::from_secs)
+    let now = date("date").unwrap_or(now);
+    let retry_after = seconds("retry-after")
+        .or_else(|| date("retry-after").map(|when| when.saturating_sub(now)))
+        .filter(|delay| (0..=900).contains(delay));
+    let reset = (seconds("ratelimit-remaining") == Some(0))
+        .then(|| seconds("ratelimit-reset"))
+        .flatten()
+        .map(|when| when.saturating_sub(now))
+        .filter(|delay| (0..=120).contains(delay))
+        .map(|delay| delay + 1);
+    retry_after
+        .into_iter()
+        .chain(reset)
+        .max()
+        .map(|delay| Duration::from_secs(delay.max(1) as u64))
 }
 
 fn record_change(diagnostics: &ChatDiagnostics, topic: usize, deleting: bool) {
@@ -888,9 +924,28 @@ async fn change(
     let result = match response {
         Ok(response) if response.status() == StatusCode::TOO_MANY_REQUESTS => {
             match retry_delay(&response) {
-                Some(delay) => Outcome::Wait(delay),
-                None if remove.is_some() => Outcome::Wait(Duration::from_secs(10)),
-                None => Outcome::Capacity,
+                Some(delay) => {
+                    let has_points = response
+                        .headers()
+                        .get("ratelimit-remaining")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .is_some_and(|remaining| remaining > 0);
+                    let scope = if has_points {
+                        WaitScope::Topic
+                    } else {
+                        WaitScope::Shared
+                    };
+                    Outcome::Wait(delay, scope)
+                }
+                None if response
+                    .headers()
+                    .get("ratelimit-remaining")
+                    .is_some_and(|value| value == "0") =>
+                {
+                    Outcome::Wait(Duration::from_secs(10), WaitScope::Fallback)
+                }
+                None => Outcome::Throttled,
             }
         }
         Ok(response)
@@ -955,6 +1010,12 @@ enum RaidLimit {
 struct Registry {
     cost_full: bool,
     raid_retry: Option<Instant>,
+    throttles: BTreeMap<Key, u32>,
+    delete_throttles: BTreeMap<Key, u32>,
+    delete_probe: Option<Instant>,
+    delete_streak: u32,
+    message_throttled: bool,
+    last_broad_rejection: Option<usize>,
     raid_limit: Option<RaidLimit>,
     active: BTreeMap<Key, String>,
     blocked: BTreeMap<String, &'static str>,
@@ -975,21 +1036,57 @@ impl Registry {
             *auth = plan.auth.clone();
             self.blocked.clear();
             self.revoked = false;
-            self.raid_retry = None;
             self.failures.clear();
-            self.retries.clear();
+            self.retries.retain(|key, _| {
+                self.throttles.contains_key(key) || self.delete_throttles.contains_key(key)
+            });
         }
         if self.whisper_retry != plan.whisper_retry {
             self.whisper_retry = plan.whisper_retry;
             let key = (WHISPER, plan.auth.user_id().to_owned());
             self.failures.remove(&key);
-            self.retries.remove(&key);
+            self.clear_whisper_retry(&key);
         }
         self.sync(plan);
+        if plan.rooms.is_empty() {
+            self.message_throttled = false;
+        }
+        self.throttles.retain(|key, _| plan.contains(key));
+        if !self.throttles.keys().any(|key| key.0 == RAID) {
+            self.raid_retry = None;
+        }
         if plan.raids.channels.is_empty() {
             self.report_raid_limit(plan, None);
         }
     }
+    fn clear_whisper_retry(&mut self, key: &Key) {
+        if !self.throttles.contains_key(key) {
+            self.retries.remove(key);
+        }
+    }
+
+    fn abandon_create(&mut self, plan: &Plan) {
+        let Some((0, id)) = self.creating.take() else {
+            return;
+        };
+        if plan.notifications {
+            return;
+        }
+        if let Some(rooms) = plan.rooms.get(&id) {
+            for sink in rooms.values() {
+                let mut room = sink.lock().unwrap();
+                if room.phase == "subscribing" {
+                    room.phase = if self.message_throttled {
+                        "limited"
+                    } else {
+                        "preparing"
+                    };
+                    room.dirty = true;
+                }
+            }
+        }
+    }
+
     fn lost(&mut self, plan: &Plan, phase: &'static str) {
         if plan.whispers.is_some() {
             let key = (WHISPER, plan.auth.user_id().to_owned());
@@ -1039,12 +1136,43 @@ impl Registry {
             Duration::from_secs(u64::from(*count) * 2)
         };
         if key.0 == 0 && !self.active.contains_key(&key) {
-            let terminal = *count >= 3 && !matches!(phase, "subscriptionlimit" | "limited");
-            plan.phase(&key.1, if terminal { "failed" } else { phase });
+            plan.phase(&key.1, if *count >= 3 { "failed" } else { phase });
         }
         self.retries.insert(key, Instant::now() + delay);
     }
-    fn next(&self, plan: &Plan) -> Option<(Key, Option<String>)> {
+    fn throttle_delay(count: &mut u32) -> Duration {
+        *count = (*count + 1).min(4);
+        Duration::from_secs((10 << (*count - 1)).min(60))
+    }
+
+    fn throttle_delete(&mut self, key: Key, minimum: Instant) -> Duration {
+        let delay = Self::throttle_delay(self.delete_throttles.entry(key.clone()).or_default());
+        self.retries
+            .insert(key, minimum.max(Instant::now() + delay));
+        self.delete_probe = Some(Instant::now() + probe_delay(&mut self.delete_streak));
+        delay
+    }
+
+    fn throttle(&mut self, plan: &Plan, key: Key, minimum: Instant) -> Duration {
+        let delay = Self::throttle_delay(self.throttles.entry(key.clone()).or_default());
+        self.defer(plan, key, minimum.max(Instant::now() + delay));
+        delay
+    }
+
+    fn defer(&mut self, plan: &Plan, key: Key, until: Instant) {
+        if key.0 == 0 && !self.active.contains_key(&key) {
+            plan.phase(&key.1, "limited");
+        }
+        if key.0 == WHISPER && !self.active.contains_key(&key) {
+            whisper_receiving(plan, false);
+        }
+        if key.0 == RAID && !self.active.contains_key(&key) {
+            self.raid_retry = Some(until);
+        }
+        self.retries.insert(key, until);
+    }
+
+    fn next(&self, plan: &Plan, allow_create: bool) -> Option<(Key, Option<String>)> {
         let eligible = |key: &Key| {
             (key.0 == WHISPER || !self.exhausted(key))
                 && self
@@ -1053,6 +1181,7 @@ impl Registry {
                     .is_none_or(|time| *time <= Instant::now())
         };
         let mut tracked = 0;
+        let mut removal = None;
         for (key, id) in &self.active {
             let remove = if key.0 == RAID {
                 if !plan.contains(key) {
@@ -1064,11 +1193,20 @@ impl Registry {
             } else {
                 !plan.contains(key) || (key.0 != WHISPER && self.blocked.contains_key(&key.1))
             };
-            if remove && eligible(key) {
-                return Some((key.clone(), Some(id.clone())));
+            if remove
+                && eligible(key)
+                && self.delete_probe.is_none_or(|at| at <= Instant::now())
+                && removal
+                    .as_ref()
+                    .is_none_or(|(previous, _)| self.retries.get(key) < self.retries.get(previous))
+            {
+                removal = Some((key.clone(), Some(id.clone())));
             }
         }
-        if self.active.len() >= LIMIT {
+        if removal.is_some() {
+            return removal;
+        }
+        if !allow_create || self.active.len() >= LIMIT {
             return None;
         }
         if self.retries.is_empty()
@@ -1085,30 +1223,39 @@ impl Registry {
                 return Some((key, None));
             }
         }
-        for topic in [0, RAID].into_iter().chain(1..plan.topics().len()) {
+        let topics = &[0, RAID, 1, 2, 3][..plan.topics().len() + 1];
+        let start = self
+            .last_broad_rejection
+            .and_then(|last| topics.iter().position(|&topic| topic == last))
+            .map_or(0, |last| last + 1);
+        for &topic in topics[start..].iter().chain(&topics[..start]) {
             if topic == RAID {
-                if !self.cost_full
-                    && self.raid_retry.is_none_or(|at| at <= Instant::now())
-                    && tracked < plan.raid_limit()
-                {
-                    for id in plan.raids.channels.keys() {
-                        let key = (RAID, id.clone());
-                        if !self.active.contains_key(&key) && eligible(&key) {
-                            return Some((key, None));
-                        }
+                if !self.cost_full && tracked < plan.raid_limit() {
+                    let key = plan
+                        .raids
+                        .channels
+                        .keys()
+                        .map(|id| (RAID, id.clone()))
+                        .filter(|key| !self.active.contains_key(key) && eligible(key))
+                        .min_by_key(|key| self.retries.get(key));
+                    if let Some(key) = key {
+                        return Some((key, None));
                     }
                 }
                 continue;
             }
-            for id in plan.rooms.keys() {
-                let key = (topic, id.clone());
-                if !self.exhausted(&(0, id.clone()))
-                    && !self.blocked.contains_key(id)
-                    && !self.active.contains_key(&key)
-                    && eligible(&key)
-                {
-                    return Some((key, None));
-                }
+            let key = plan
+                .rooms
+                .keys()
+                .filter(|id| {
+                    !self.blocked.contains_key(*id)
+                        && (topic == 0 || self.active.contains_key(&(0, (*id).clone())))
+                })
+                .map(|id| (topic, id.clone()))
+                .filter(|key| !self.active.contains_key(key) && eligible(key))
+                .min_by_key(|key| self.retries.get(key));
+            if let Some(key) = key {
+                return Some((key, None));
             }
         }
         None
@@ -1151,7 +1298,11 @@ impl Registry {
         self.creating = None;
         self.failures.remove(&key);
         self.retries.remove(&key);
-        if key.0 == 0 && !self.blocked.contains_key(&key.1) {
+        self.throttles.remove(&key);
+        if key.0 == RAID && !self.throttles.keys().any(|key| key.0 == RAID) {
+            self.raid_retry = None;
+        }
+        if key.0 == 0 && plan.contains(&key) && !self.blocked.contains_key(&key.1) {
             plan.phase(&key.1, "ready");
         }
         if key.0 == WHISPER {
@@ -1162,14 +1313,28 @@ impl Registry {
             self.route(plan, &event);
         }
     }
-    fn mark_limited(&self, plan: &Plan) {
-        for id in plan.rooms.keys() {
+    fn update_waiting(&self, plan: &Plan, limited: bool) {
+        if plan.notifications || self.revoked {
+            return;
+        }
+        for (id, rooms) in &plan.rooms {
             let key = (0, id.clone());
-            if !self.active.contains_key(&key)
-                && !self.exhausted(&key)
-                && !self.blocked.contains_key(id)
+            if self.active.contains_key(&key)
+                || self.retries.contains_key(&key)
+                || self.exhausted(&key)
+                || self.blocked.contains_key(id)
             {
-                plan.phase(id, "limited");
+                continue;
+            }
+            for sink in rooms.values() {
+                let mut room = sink.lock().unwrap();
+                let phase = match (limited || self.message_throttled, room.phase) {
+                    (true, "" | "preparing") => "limited",
+                    (false, "limited") => "preparing",
+                    _ => continue,
+                };
+                room.phase = phase;
+                room.dirty = true;
             }
         }
     }
@@ -1187,11 +1352,6 @@ impl Registry {
                 if !self.active.contains_key(&key) && !self.exhausted(&key) {
                     plan.phase(id, "subscriptionlimit");
                 }
-            }
-        }
-        if let Some(at) = self.raid_retry {
-            if at <= Instant::now() {
-                self.raid_retry = None;
             }
         }
         let count = self
@@ -1270,8 +1430,10 @@ impl Registry {
                 self.fail(plan, key, "disconnected");
                 return;
             }
-            if topic == RAID {
-                self.cost_full = false;
+            if topic != 0 {
+                if topic == RAID {
+                    self.cost_full = false;
+                }
                 self.failures.insert(key, 3);
                 return;
             }
@@ -1449,6 +1611,11 @@ async fn wait_to_stop(stop: &mut watch::Receiver<WorkerState>) {
     let _ = stop.wait_for(|state| *state != WorkerState::Running).await;
 }
 
+fn probe_delay(streak: &mut u32) -> Duration {
+    *streak = (*streak + 1).min(6);
+    Duration::from_secs((1 << *streak).min(60))
+}
+
 async fn run(
     api: Api,
     mut desired: watch::Receiver<Plan>,
@@ -1461,23 +1628,31 @@ async fn run(
     mut stop: watch::Receiver<WorkerState>,
 ) {
     let mut next = Instant::now();
-    let mut cooldown = Instant::now();
+    let mut probe_at = Instant::now();
     let mut reconnect_delay = initial_backoff;
-    let mut rate_streak = 0u32;
+    let mut subscribed_reconnect_delay = initial_backoff;
+    let mut throttle_streak = 0u32;
     let mut registry = Registry::default();
     let mut auth = desired.borrow().auth.clone();
     loop {
         registry.active.clear();
+        registry.delete_throttles.clear();
+        registry.delete_probe = None;
+        registry.delete_streak = 0;
         diagnostics.reset_session();
         diagnostics.queue(
             &desired.borrow(),
             &registry,
-            cooldown.saturating_duration_since(Instant::now()),
+            probe_at
+                .max(sweep.limited_until().unwrap_or(probe_at))
+                .saturating_duration_since(Instant::now()),
         );
         registry.cost_full = false;
         registry.reconcile(&desired.borrow_and_update(), &mut auth);
         while !registry.wanted(&desired.borrow()) {
+            registry.message_throttled = false;
             reconnect_delay = initial_backoff;
+            subscribed_reconnect_delay = initial_backoff;
             next = Instant::now();
             tokio::select! {
                 _ = wait_to_stop(&mut stop) => return,
@@ -1499,14 +1674,14 @@ async fn run(
                     })
                     .flatten()
             };
+            let cooldown = sweep.limited_until().unwrap_or(now);
             let retry_at = whisper_retry
                 .map_or(next, |retry| retry.max(next))
-                .max(cooldown);
+                .max(cooldown)
+                .max(probe_at);
+            registry.update_waiting(&desired.borrow(), now < cooldown.max(probe_at));
             if now >= retry_at {
                 break;
-            }
-            if now < cooldown {
-                registry.mark_limited(&desired.borrow());
             }
             tokio::select! {
                 _ = wait_to_stop(&mut stop) => return,
@@ -1520,14 +1695,12 @@ async fn run(
                 }
                 _ = diagnostics.retry.notified() => {
                     next = Instant::now();
-                    registry.retries.remove(&(WHISPER, auth.user_id().to_owned()));
+                    registry.clear_whisper_retry(&(WHISPER, auth.user_id().to_owned()));
                 }
             }
             if wall_start.elapsed().unwrap_or_default() > Duration::from_secs(3) {
                 next = Instant::now();
-                registry
-                    .retries
-                    .remove(&(WHISPER, auth.user_id().to_owned()));
+                registry.clear_whisper_retry(&(WHISPER, auth.user_id().to_owned()));
             }
             wall_start = std::time::SystemTime::now();
         }
@@ -1536,13 +1709,23 @@ async fn run(
             continue;
         }
         diagnostics.session("connecting");
+        tokio::select! {
+            biased;
+            _ = wait_to_stop(&mut stop) => return,
+            _ = sweep.clean(&api, &auth, &diagnostics) => {}
+        }
+        registry.reconcile(&desired.borrow_and_update(), &mut auth);
+        if !registry.wanted(&desired.borrow())
+            || sweep
+                .limited_until()
+                .is_some_and(|until| until > Instant::now())
+        {
+            continue;
+        }
         let connection = tokio::select! {
             biased;
             _ = wait_to_stop(&mut stop) => return,
-            connection = async {
-                sweep.clean(&api, &auth, &diagnostics, false).await;
-                connect(endpoint.clone()).await
-            } => connection,
+            connection = connect(endpoint.clone()) => connection,
         };
         let Ok(mut conn) = connection else {
             diagnostics.session("handshake_failed");
@@ -1558,8 +1741,9 @@ async fn run(
             continue;
         };
         remember_session(&conn.session).await;
-        let connected_at = Instant::now();
-        next = connected_at;
+        next = Instant::now();
+        let mut subscribed_since = None;
+        let mut ordinary_disconnect = false;
         diagnostics.session("connected");
         let mut deadline = Instant::now() + conn.keepalive;
         let mut pending = FuturesUnordered::new();
@@ -1569,7 +1753,8 @@ async fn run(
         events.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         registry.creating = None;
         registry.early.clear();
-        let mut recovered_capacity = false;
+        let mut request_auth = auth.clone();
+        let mut request_owner: Option<Weak<Mutex<Room>>> = None;
 
         loop {
             if registry.stale_subscription(&desired.borrow()) {
@@ -1589,22 +1774,31 @@ async fn run(
                 _=diagnostics.retry.notified()=>{},
                 result=desired.changed()=>{
                     if result.is_err(){break;}
-                    registry.reconcile(&desired.borrow_and_update(),&mut auth);
+                    let plan = desired.borrow_and_update();
+                    registry.reconcile(&plan,&mut auth);
+                    if !registry.active.keys().any(|key| plan.contains(key)) {
+                        subscribed_since = None;
+                    }
                 }
                 _=sleep_until(deadline), if !old_closed=>{
                     diagnostics.session("keepalive_timeout");
-                    if transfer.is_empty(){break;}
+                    registry.message_throttled = false;
+                    if transfer.is_empty(){
+                        ordinary_disconnect = true;
+                        break;
+                    }
                     old_closed=true;
                 }
                 _=events.tick(), if pending.is_empty() && transfer.is_empty()=>{
                     let now = Instant::now();
                     let plan = desired.borrow();
-                    let paced_until = next.max(cooldown).max(*joins.lock().unwrap());
+                    let cooldown = sweep.limited_until().unwrap_or(now);
+                    let paced_until = next.max(cooldown).max(probe_at).max(*joins.lock().unwrap());
                     diagnostics.queue(&plan, &registry, paced_until.saturating_duration_since(now));
-                    if now < cooldown { registry.mark_limited(&plan); }
-                    if now < next.max(cooldown) {continue;}
+                    registry.update_waiting(&plan, now < cooldown.max(probe_at));
+                    if now < next.max(cooldown) || !plan.auth.same_token(&auth) {continue;}
                     registry.capacity(&plan);
-                    let selected = registry.next(&plan);
+                    let selected = registry.next(&plan, now >= probe_at);
                     drop(plan);
                     if let Some((key,remove))=selected {
                         if remove.is_none() {
@@ -1620,51 +1814,93 @@ async fn run(
                         registry.early.clear();
                         registry.creating=remove.is_none().then(||key.clone());
                         record_change(&diagnostics, key.0, remove.is_some());
-                        if key.0 == 0 && remove.is_none() {
-                            desired.borrow().phase(&key.1, "subscribing");
-                        }
-                        pending.push(change(api.clone(),auth.clone(),conn.session.clone(),desired.borrow().topic(key.0),key,remove));
+                        request_auth = auth.clone();
+                        request_owner = registry.owners.get(&key.1).filter(|_| key.0 < RAID).cloned();
+                        let (api, auth, session, desired) = (api.clone(), auth.clone(), conn.session.clone(), desired.clone());
+                        let owner = request_owner.clone();
+                        pending.push(async move {
+                            let topic = {
+                                let plan = desired.borrow();
+                                if remove.is_none() {
+                                    if !plan.wants_create(&key, owner.as_ref()) || !auth.same_token(&plan.auth) {
+                                        return (key, Outcome::Superseded);
+                                    }
+                                    if key.0 == 0 {
+                                        plan.phase(&key.1, "subscribing");
+                                    }
+                                }
+                                plan.topic(key.0)
+                            };
+                            change(api, auth, session, topic, key, remove).await
+                        });
                         next=Instant::now()+spacing;
                     }
                 }
                 Some((key,outcome))=pending.next(), if !pending.is_empty()=>{
-                    if matches!(outcome, Outcome::Capacity) && !recovered_capacity {
-                        recovered_capacity = true;
-                        diagnostics.rate(None);
-                        tokio::select! {
-                            biased;
-                            _ = wait_to_stop(&mut stop) => break,
-                            _ = sweep.clean(&api, &auth, &diagnostics, true) => {}
-                        }
-                        next = Instant::now() + initial_backoff;
+                    let plan=desired.borrow();
+                    let creating = registry.creating.take().is_some();
+                    if !matches!(outcome,Outcome::Added(..)){registry.early.clear();}
+                    let wanted = plan.wants_create(&key, request_owner.as_ref());
+                    if creating && (!wanted || !request_auth.same_token(&plan.auth))
+                        && !matches!(outcome, Outcome::Added(..) | Outcome::Wait(..) | Outcome::Throttled)
+                    {
                         continue;
                     }
-                    let plan=desired.borrow();
-                    registry.creating=None;
-                    if !matches!(outcome,Outcome::Added(..)){registry.early.clear();}
+                    if creating && wanted && key.0 == 0
+                        && matches!(outcome, Outcome::Added(..) | Outcome::Denied(_) | Outcome::Conflict)
+                    {
+                        registry.message_throttled = false;
+                    }
                     match outcome {
+                        Outcome::Superseded=>{}
                         Outcome::Added(id,cost)=>{
-                            rate_streak = 0;
                             diagnostics.cost(cost);
                             diagnostics.operation("added", Some(202));
                             if let Some((total,max)) = cost {
                                 registry.cost_full = total >= max.min(10);
                             }
-                            registry.acknowledge(&plan,key,id);
+                            if registry.revoked {
+                                registry.active.insert(key, id);
+                                break;
+                            }
+                            let message_accepted = key.0 == 0;
+                            registry.acknowledge(&plan,key.clone(),id);
+                            if message_accepted || registry.throttles.is_empty() {
+                                registry.last_broad_rejection = None;
+                            }
+                            if registry.throttles.is_empty() {
+                                throttle_streak = 0;
+                            }
+                            if registry.active.keys().any(|key| plan.contains(key)) {
+                                if wanted {
+                                    subscribed_since.get_or_insert_with(Instant::now);
+                                }
+                            } else {
+                                subscribed_since = None;
+                            }
                         }
                         Outcome::Deleted=>{
-                            rate_streak = 0;
                             diagnostics.operation("deleted", None);
                             if key.0 == RAID {registry.cost_full=false;}
                             registry.failures.remove(&key);
                             registry.active.remove(&key);
+                            registry.delete_throttles.remove(&key);
+                            if registry.delete_throttles.is_empty() {
+                                registry.delete_streak = 0;
+                            }
+                            if !registry.active.keys().any(|key| plan.contains(key)) {
+                                subscribed_since = None;
+                            }
                             registry.retries.remove(&key);
                         }
                         Outcome::Denied(code)=>{
-                            diagnostics.operation("denied", Some(code));
+                            diagnostics.operation(
+                                if (1..TOPICS.len()).contains(&key.0) { "chat_control_denied" } else { "denied" },
+                                Some(code),
+                            );
                             if registry.active.contains_key(&key){break;}
                             if key.0 == WHISPER {registry.fail(&plan,key,"permission");continue;}
-                            if key.0 == RAID {registry.failures.insert(key,3);continue;}
+                            if key.0 != 0 {registry.failures.insert(key,3);continue;}
                             let phase = if code == 401 { "retrying" } else { "permission" };
                             if code == 401 {
                                 registry.fail(&plan, key, phase);
@@ -1674,44 +1910,57 @@ async fn run(
                             }
                         }
                         Outcome::Retry(code)=>{
+                            if creating && wanted && key.0 == 0 {
+                                registry.message_throttled = false;
+                            }
                             diagnostics.operation("request_failed", Some(code));
                             registry.fail(&plan,key,"retrying");
-                        },
-                        Outcome::Capacity=>{
-                            diagnostics.rate(None);
-                            if key.0 == RAID {
-                                registry.failures.insert(key, 3);
-                                registry.cost_full = true;
-                            } else {
-                                registry.fail(&plan,key,"subscriptionlimit");
-                            }
                         },
                         Outcome::Conflict=>{
                             diagnostics.operation("conflict_reconnecting", Some(409));
                             registry.fail(&plan,key,"retrying");
                             break;
                         },
-                        Outcome::Wait(duration)=>{
-                            rate_streak = (rate_streak + 1).min(8);
-                            let duration = (duration * (1 << (rate_streak - 1))).min(Duration::from_secs(65));
-                            diagnostics.rate(Some(duration));
-                            if key.0 == RAID && !registry.active.contains_key(&key) {
-                                registry.raid_retry = Some(Instant::now()+duration);
-                                continue;
+                        Outcome::Throttled | Outcome::Wait(..)=>{
+                            let now = Instant::now();
+                            let (duration, scope) = match outcome {
+                                Outcome::Wait(duration, scope) => (duration, Some(scope)),
+                                _ => (Duration::ZERO, None),
+                            };
+                            let until = now + duration;
+                            let broad = registry.active.is_empty()
+                                || registry.throttles.keys().any(|other| *other != key);
+                            let shared = match scope {
+                                Some(WaitScope::Shared | WaitScope::Fallback) => true,
+                                Some(WaitScope::Topic) => creating && broad && !plan.notifications,
+                                None => false,
+                            };
+                            if shared {
+                                sweep.limit(until);
                             }
-                            cooldown=Instant::now()+duration;
-                            if duration == Duration::from_secs(65) {
-                                registry.fail(&plan, key.clone(), "limited");
-                                if key.0 == 0 && registry.exhausted(&key) && !registry.active.contains_key(&key) {
-                                    plan.phase(&key.1, "failed");
-                                }
+                            if creating && broad {
+                                registry.last_broad_rejection = Some(key.0);
+                                probe_at = (now + probe_delay(&mut throttle_streak)).max(until);
                             }
-                            registry.retries.insert(key, cooldown);
-                            registry.mark_limited(&plan);
+                            registry.message_throttled |= creating && wanted && key.0 == 0
+                                && (shared || now < probe_at);
+                            let backoff = if !creating {
+                                Some(registry.throttle_delete(key, until))
+                            } else if wanted {
+                                Some(registry.throttle(&plan, key, until.max(probe_at)))
+                            } else {
+                                None
+                            };
+                            match scope {
+                                Some(WaitScope::Shared | WaitScope::Topic) => diagnostics.rate(duration, backoff, shared),
+                                _ => diagnostics.throttled(backoff.unwrap_or(duration).max(duration)),
+                            }
+                            registry.update_waiting(&plan, shared || now < probe_at);
+                            registry.capacity(&plan);
                         }
                     }
                 }
-                Some(result)=transfer.next(), if !transfer.is_empty()=>{
+                Some(result)=transfer.next(), if !transfer.is_empty() && pending.is_empty()=>{
                     let Ok(mut new): Result<Connection, ()> = result else {break};
                     old_closed=false;
                     diagnostics.session("transferred");
@@ -1725,8 +1974,13 @@ async fn run(
                 message=conn.socket.next(), if !old_closed=>{
                     let text=match message {
                         Some(Ok(Message::Text(text)))=>text,
+                        Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 4003 && transfer.is_empty()=>break,
                         Some(Ok(Message::Close(_)))|None|Some(Err(_))=>{
-                            if transfer.is_empty(){break;}
+                            registry.message_throttled = false;
+                            if transfer.is_empty(){
+                                ordinary_disconnect = true;
+                                break;
+                            }
                             old_closed=true;
                             continue;
                         }
@@ -1742,12 +1996,33 @@ async fn run(
                             let Some(next_url)=value["payload"]["session"]["reconnect_url"].as_str().and_then(|s|handover(s,&endpoint)) else {break};
                             transfer.push(connect(next_url));
                         }
-                        Some("notification"|"revocation")=>registry.route(&desired.borrow(),&value),
+                        Some("notification"|"revocation")=>{
+                            let before = registry.active.len();
+                            let plan = desired.borrow();
+                            registry.route(&plan,&value);
+                            if kind == Some("revocation") && !registry.active.keys().any(|key| plan.contains(key)) {
+                                subscribed_since = None;
+                            }
+                            let sub = &value["payload"]["subscription"];
+                            if kind == Some("revocation") && !registry.revoked && registry.active.len() < before
+                                && TOPICS[1..].iter().any(|topic| sub["type"] == *topic)
+                            {
+                                diagnostics.operation("chat_control_revoked", None);
+                            }
+                        },
                         _=>{}
                     }
                 }
             }
         }
+        registry.abandon_create(&desired.borrow());
+        let held_subscription = subscribed_since.is_some()
+            && registry
+                .active
+                .keys()
+                .any(|key| desired.borrow().contains(key));
+        let stable_subscription = held_subscription
+            && subscribed_since.is_some_and(|at| at.elapsed() >= RECONNECT_STABLE);
         let ids: HashSet<_> = registry.active.values().cloned().collect();
         let incomplete_request = !pending.is_empty() || !transfer.is_empty();
         drop(pending);
@@ -1761,10 +2036,16 @@ async fn run(
             .deadline()
             .unwrap_or_else(|| Instant::now() + CLEANUP_WINDOW);
         let delete_deadline = deadline - Duration::from_millis(100);
-        let cleanup = if Instant::now() < delete_deadline {
-            timeout_at(delete_deadline, delete_subscriptions(&api, &auth, ids))
-                .await
-                .ok()
+        let cleanup_limited = sweep
+            .limited_until()
+            .is_some_and(|until| Instant::now() < until);
+        let cleanup = if Instant::now() < delete_deadline && !cleanup_limited {
+            timeout_at(
+                delete_deadline,
+                delete_subscriptions(&api, &auth, ids, &sweep),
+            )
+            .await
+            .ok()
         } else {
             None
         };
@@ -1780,6 +2061,9 @@ async fn run(
                 Some(deleted) => {
                     cleanup_log(&diagnostics, "exit_cleanup_incomplete", Some(deleted))
                 }
+                None if cleanup_limited => {
+                    cleanup_log(&diagnostics, "exit_cleanup_rate_limited", None)
+                }
                 None => cleanup_log(&diagnostics, "exit_cleanup_timed_out", None),
             }
             return;
@@ -1788,8 +2072,14 @@ async fn run(
         if !plan.empty() {
             diagnostics.session("disconnected");
             registry.lost(&plan, "disconnected");
-            if connected_at.elapsed() >= Duration::from_secs(60) {
+            if stable_subscription {
                 reconnect_delay = initial_backoff;
+                subscribed_reconnect_delay = initial_backoff;
+            }
+            if ordinary_disconnect && held_subscription {
+                reconnect_delay = subscribed_reconnect_delay;
+                subscribed_reconnect_delay =
+                    (subscribed_reconnect_delay * 2).min(Duration::from_secs(60));
             }
             next = next.max(Instant::now() + reconnect_delay);
             reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(60));

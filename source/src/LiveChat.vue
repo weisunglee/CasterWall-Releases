@@ -793,9 +793,9 @@ function open() {
   clearTimeout(readyTimer)
   bridgeMissing.value = false
   loadRecent()
-  clearTimeout(responseTimer)
-  noResponse.value = false
-  responseTimer = setTimeout(() => { noResponse.value = true }, 45000)
+  clearTimeout(subscriptionTimer)
+  subscriptionTimer = undefined
+  subscriptionTimedOut.value = false
   window.casterLiveChat({ action: 'open', login: props.login })
 }
 function retryHandshake() {
@@ -813,11 +813,11 @@ function retry() {
 }
 let signedOut = false
 let sequence = 0
-const noResponse = ref(false)
+const subscriptionTimedOut = ref(false)
+let subscriptionTimer: ReturnType<typeof setTimeout> | undefined
 let wakeTimer: ReturnType<typeof setInterval>
 let busyTimer: ReturnType<typeof setTimeout>
 let busyDelay = 500
-let responseTimer: ReturnType<typeof setTimeout>
 function receive(event: Event) {
   if (signedOut) return
   const update = (event as CustomEvent<{ sequence: number; login: string; room: Room }>).detail
@@ -830,13 +830,13 @@ function receive(event: Event) {
   } else {
     busyDelay = 500
   }
-  if (room.value?.phase === 'ready' && update.room.phase !== 'ready') {
-    clearTimeout(responseTimer)
-    responseTimer = setTimeout(() => { noResponse.value = true }, 45000)
-  }
-  if (update.room.phase === 'ready') {
-    clearTimeout(responseTimer)
-    noResponse.value = false
+  if (update.room.phase !== 'subscribing' || !subscriptionTimer) {
+    clearTimeout(subscriptionTimer)
+    subscriptionTimer = undefined
+    subscriptionTimedOut.value = false
+    if (update.room.phase === 'subscribing') {
+      subscriptionTimer = setTimeout(() => { subscriptionTimedOut.value = true }, 45000)
+    }
   }
   if (update.room.phase !== "ready" && slash.value) discard()
   if (room.value?.actor && update.room.actor && (room.value?.actor !== update.room.actor || (room.value?.broadcaster && room.value.broadcaster !== update.room.broadcaster))) {
@@ -932,8 +932,9 @@ function login() {
   open()
 }
 function logout() {
-  clearTimeout(responseTimer)
-  noResponse.value = false
+  clearTimeout(subscriptionTimer)
+  subscriptionTimer = undefined
+  subscriptionTimedOut.value = false
   signedOut = true
   recent.value = pickerRecent.value = []
   loggedOut.value = true
@@ -1039,7 +1040,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   actionResize?.disconnect()
-  clearTimeout(responseTimer)
+  clearTimeout(subscriptionTimer)
   document.removeEventListener('selectionchange', rememberSelection)
   document.removeEventListener('click', outsidePicker, true)
   window.removeEventListener('cw-detached-mounted', acknowledgeMount)
@@ -1072,7 +1073,7 @@ onBeforeUnmount(() => {
     <PinnedMessage v-if="room?.phase === 'ready' && pins.length" :key="[room.broadcaster, room.actor, !!room.official_pins].join('/')"
       :pins="pins" :busy="busy || !!pending || permissionPending" @change="changePin" />
     <p v-if="bridgeMissing" role="status">{{ t('Could not connect to the desktop chat. Close the window and open it again.') }}</p>
-    <p v-else-if="noResponse && (!room || ['connecting','preparing','subscribing'].includes(room.phase))" role="status">{{ t('No connection result yet') }}</p>
+    <p v-else-if="subscriptionTimedOut" role="status">{{ t('No connection result yet') }}</p>
     <p v-else-if="room?.phase === 'ready' && !timeline.length && !pins.length" role="status">{{ t('Connected') }}</p>
     <p v-else-if="room?.phase === 'permission' && !needsUpgrade" role="status">{{ t('The chat subscription was interrupted. Reconnect.') }}</p>
     <p v-else-if="!loggedOut && room?.phase === 'subscriptionlimit'" role="status"><CircleX :size="16" aria-hidden="true"/> {{ status.subscriptionlimit }}</p>
@@ -1085,7 +1086,7 @@ onBeforeUnmount(() => {
       <button v-else-if="!permissionPending" type="button" @click="upgrade">{{ t('Grant missing Twitch permissions') }}</button>
       <button v-else type="button" @click="cancelUpgrade">{{ t('Cancel authorization') }}</button>
     </template>
-    <button v-else-if="room?.phase !== 'subscriptionlimit' && (noResponse || ['paused','failed','unavailable','limit','limited','busy','authorization','handshake'].includes(room?.phase ?? ''))" type="button" :aria-label="t('Reconnect')" :title="t('Reconnect')" @click="retry"><RefreshCw :size="16" aria-hidden="true"/></button>
+    <button v-else-if="room?.phase !== 'subscriptionlimit' && (subscriptionTimedOut || ['paused','failed','unavailable','limit','limited','busy','authorization','handshake'].includes(room?.phase ?? ''))" type="button" :aria-label="t('Reconnect')" :title="t('Reconnect')" @click="retry"><RefreshCw :size="16" aria-hidden="true"/></button>
     <p v-if="fontStatus && fontStatus !== t('The selected font is applied. Missing characters use the system font.')" role="status">{{ fontStatus }}</p>
     <div ref="log" class="chat-log" :class="fontClass" :style="{ color: messageColor, fontFamily }" role="log" :aria-label="t('Twitch chat messages')" tabindex="0" @scroll.passive="!logHidden && (updateFollowing(), saveAnchor())">
       <div ref="rows" class="chat-lines">
