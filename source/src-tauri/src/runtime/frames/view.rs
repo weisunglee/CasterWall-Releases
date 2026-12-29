@@ -20,6 +20,7 @@ pub(super) struct Player {
     muted: Rc<Cell<bool>>,
     page: String,
     playback: Option<Rc<Cell<bool>>>,
+    start: Option<Rc<dyn Fn(bool)>>,
     #[cfg(target_os = "macos")]
     navigation: objc2::rc::Retained<super::mac::FrameNavigation>,
     #[cfg(target_os = "macos")]
@@ -117,6 +118,10 @@ pub(super) fn headers(policy: &str) -> [(&str, &str); 4] {
 }
 
 impl Player {
+    pub fn autoplay(&self) -> bool {
+        self.start.is_some()
+    }
+
     #[cfg(target_os = "macos")]
     pub fn browse(&self, rights: &Permission, id: &str) {
         if let Some(url) = rights.canonical(id) {
@@ -171,6 +176,7 @@ impl Presentation {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        self.start = None;
         #[cfg(target_os = "macos")]
         {
             let presentation = self.presentation.clone();
@@ -311,6 +317,37 @@ fn playback_position(message: &str) -> Option<u32> {
     seconds.parse::<i32>().ok().map(|seconds| seconds as u32)
 }
 
+fn hidden(window: &tauri::Window) -> bool {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    return window.ns_window().is_ok_and(|window| unsafe {
+        crate::wall_occlusion::hidden(&*window.cast::<objc2_app_kit::NSWindow>())
+    });
+    #[cfg(windows)]
+    return window
+        .hwnd()
+        .is_ok_and(|window| super::windows::hidden(window.0 as _));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
+}
+
+fn covered(window: &tauri::Window) -> bool {
+    #[cfg(target_os = "macos")]
+    return window.ns_window().is_ok_and(|window| unsafe {
+        !(&*window.cast::<objc2_app_kit::NSWindow>())
+            .occlusionState()
+            .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+    });
+    #[cfg(windows)]
+    return window
+        .hwnd()
+        .is_ok_and(|window| super::windows::covered(window.0 as _));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    false
+}
+
 fn create(
     _bridge: &Bridge,
     _wall: u8,
@@ -378,7 +415,7 @@ fn create(
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_profile_name(format!("player-{}", entry.owner))
             .with_additional_browser_args(if autoplay {
-                "--autoplay-policy=no-user-gesture-required"
+                "--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion"
             } else {
                 ""
             });
@@ -389,54 +426,51 @@ fn create(
     };
     #[cfg(not(windows))]
     let builder = wry::WebViewBuilder::new();
-    let builder = if let Some(playback) = &playback {
+    let start: Option<Rc<dyn Fn(bool)>> = playback.as_ref().map(|state| {
+        let state = state.clone();
+        let stopped = entry.autoplay_stopped.clone();
+        let handle = handle.clone();
+        let window = window.clone();
+        let expected = serde_json::to_string(&page).unwrap();
+        let play_script = format!("if (location.href === {expected}) window.wallPlay?.()");
+        let ready = Cell::new(false);
+        Rc::new(move |offered| {
+            if offered {
+                state.set(false);
+                ready.set(true);
+            }
+            if !ready.get() || state.get() || stopped.get() {
+                return;
+            }
+            if hidden(&window) || covered(&window) {
+                #[cfg(windows)]
+                super::windows::retry_when_visible(_wall);
+                return;
+            }
+            ready.set(false);
+            if let Some(view) = handle.get().and_then(Weak::upgrade) {
+                if reserve_playback(&state, &stopped) && !play(&view, &play_script) {
+                    state.set(false);
+                }
+            }
+        }) as Rc<dyn Fn(bool)>
+    });
+    let builder = if let (Some(playback), Some(start)) = (&playback, &start) {
         let state = Rc::downgrade(playback);
+        let start = Rc::downgrade(start);
         let stopped = entry.autoplay_stopped.clone();
         let position = entry.position.clone();
         let live = entry.live.clone();
-        let handle = handle.clone();
         let page = page.clone();
-        let visible = window.clone();
-        let expected = serde_json::to_string(&page).unwrap();
-        let play_script = format!("if (location.href === {expected}) window.wallPlay?.()");
         builder.with_ipc_handler(move |request| {
             if request.uri().to_string() != page {
                 return;
             }
-            let Some(state) = state.upgrade() else { return };
+            let (Some(state), Some(start)) = (state.upgrade(), start.upgrade()) else {
+                return;
+            };
             match request.body().as_str() {
-                "ready" => {
-                    state.set(false);
-                    if stopped.get()
-                        || !visible.is_visible().unwrap_or(false)
-                        || visible.is_minimized().unwrap_or(true)
-                    {
-                        return;
-                    }
-                    #[cfg(target_os = "macos")]
-                    if !visible.ns_window().is_ok_and(|window| {
-                        !window.is_null()
-                            && unsafe {
-                                (&*window.cast::<objc2_app_kit::NSWindow>())
-                                    .occlusionState()
-                                    .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
-                            }
-                    }) {
-                        return;
-                    }
-                    #[cfg(windows)]
-                    if visible
-                        .hwnd()
-                        .is_ok_and(|window| super::windows::covered(window.0 as _))
-                    {
-                        return;
-                    }
-                    if let Some(view) = handle.get().and_then(Weak::upgrade) {
-                        if reserve_playback(&state, &stopped) && !play(&view, &play_script) {
-                            state.set(false);
-                        }
-                    }
-                }
+                "ready" => start(true),
                 "playing" => {
                     stopped.set(false);
                     state.set(true);
@@ -512,6 +546,7 @@ fn create(
     let player = Player {
         view,
         playback,
+        start,
         #[cfg(target_os = "macos")]
         navigation: delegate,
         #[cfg(target_os = "macos")]
@@ -551,6 +586,7 @@ pub(super) fn update(
         entry.view = None;
         return false;
     };
+    let autoplay = rights.adapter.autoplay.is_some();
     if entry.view.as_ref().is_some_and(Player::fullscreen)
         && window.is_visible().unwrap_or(false)
         && !window.is_minimized().unwrap_or(true)
@@ -563,6 +599,7 @@ pub(super) fn update(
                 player.view.clone(),
                 &player.navigation,
                 false,
+                autoplay,
                 move |restored| {
                     if presentation.retired.get() {
                         return;
@@ -603,6 +640,12 @@ pub(super) fn update(
             .to_logical::<u32>(window.scale_factor().unwrap_or(1.));
         (0., 0., size.width as f64, size.height as f64, 1.)
     };
+    if autoplay && hidden(&window) {
+        entry.view = None;
+        #[cfg(windows)]
+        super::windows::retry_when_visible(wall);
+        return true;
+    }
     let Some(a) = area.filter(|a| {
         a.width as f64 * zoom >= rights.width as f64
             && a.height as f64 * zoom >= rights.height as f64
@@ -636,7 +679,15 @@ pub(super) fn update(
             entry.view = None;
             return false;
         }
+        if let Some(start) = &player.start {
+            start(false);
+        }
     } else {
+        if autoplay && covered(&window) {
+            #[cfg(windows)]
+            super::windows::retry_when_visible(wall);
+            return true;
+        }
         #[cfg(target_os = "macos")]
         if PRESENTATIONS.with_borrow(|all| all.iter().any(|p| p.wall == wall)) {
             return true;

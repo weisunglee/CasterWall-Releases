@@ -14,6 +14,7 @@ export interface Frame {
   width:number
   height:number
   restore:boolean
+  autoplay?:boolean
   covered?:boolean
   locked:boolean
 }

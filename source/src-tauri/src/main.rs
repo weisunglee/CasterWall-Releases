@@ -167,7 +167,7 @@ fn main() {
                 #[cfg(windows)]
                 if window.is_minimized().unwrap_or(false) {
                     let wall=if window.label()=="main"{Some(account::MAIN)}else{wall_window::number(window.label())};
-                    if let Some(wall)=wall{runtime::frames::suspend(wall);}
+                    if let Some(wall)=wall{runtime::frames::suspend(wall, true, true);}
                 }
                 let mut pending = trailing_sizes.lock().unwrap();
                 if let Some(task) = pending.remove(window.label()) { task.abort(); }

@@ -21,9 +21,9 @@ function send(area:object|null) {
   window.casterFrame?.(message)
 }
 function update(event?:Event|unknown[]) {
-  if (!document.hidden && event instanceof Event && ['resize','focus','visibilitychange','cw-wall-occlusion','cw-frame-visible','pageshow'].includes(event.type)) last = ''
+  if ((props.frame.autoplay || !document.hidden) && event instanceof Event && ['resize','focus','visibilitychange','cw-wall-occlusion','cw-frame-visible','pageshow'].includes(event.type)) last = ''
   const node = surface.value
-  if (!node?.isConnected || document.hidden || props.frame.covered || window.cwWallOccluded || document.fullscreenElement ||
+  if (!node?.isConnected || (!props.frame.autoplay && (document.hidden || props.frame.covered || window.cwWallOccluded)) || document.fullscreenElement ||
     (zoomed.value && !zoomed.value.contains(node))) return send(null)
   const rect = node.getBoundingClientRect()
   const x = Math.ceil(rect.left), y = Math.ceil(rect.top)

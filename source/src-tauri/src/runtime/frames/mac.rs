@@ -472,6 +472,7 @@ pub(super) fn until_restored(
     view: Rc<wry::WebView>,
     delegate: &FrameNavigation,
     retiring: bool,
+    autoplay: bool,
     finished: impl Fn(bool) + 'static,
 ) {
     let page = delegate.ivars().navigation.page.clone();
@@ -507,9 +508,13 @@ pub(super) fn until_restored(
                 WKFullscreenState::InFullscreen
                     if !retiring
                         && native.window().is_none_or(|window| {
-                            !window
-                                .occlusionState()
-                                .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+                            if autoplay {
+                                crate::wall_occlusion::hidden(&window)
+                            } else {
+                                !window
+                                    .occlusionState()
+                                    .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+                            }
                         }) =>
                 {
                     timer.as_ref().invalidate();
@@ -607,7 +612,7 @@ pub(super) fn retire(
     let page = delegate.ivars().navigation.page.clone();
     if fullscreen(view) {
         let old = view.clone();
-        until_restored(view.clone(), delegate, true, move |_| {
+        until_restored(view.clone(), delegate, true, false, move |_| {
             detach(&slot, &old, &page, cleaned.clone());
             finished();
         });

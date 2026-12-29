@@ -1,6 +1,12 @@
 use super::{emit, Bridge, WALLS};
 use serde_json::json;
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tauri::Manager;
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -24,14 +30,16 @@ fn attribute<T: Default>(window: HWND, key: i32) -> Option<T> {
     (result >= 0).then_some(value)
 }
 
-pub(super) fn covered(window: HWND) -> bool {
+pub(super) fn hidden(window: HWND) -> bool {
     unsafe {
-        if IsIconic(window) != 0
+        IsIconic(window) != 0
             || IsWindowVisible(window) == 0
             || attribute::<u32>(window, DWMWA_CLOAKED).unwrap_or(0) != 0
-        {
-            return true;
-        }
+    }
+}
+
+pub(super) fn covered(window: HWND) -> bool {
+    unsafe {
         let Some(bounds) = attribute::<RECT>(window, DWMWA_EXTENDED_FRAME_BOUNDS) else {
             return false;
         };
@@ -63,11 +71,21 @@ pub(super) fn covered(window: HWND) -> bool {
     false
 }
 
-pub(super) struct Observation(tauri::async_runtime::JoinHandle<()>, std::sync::Arc<()>);
+pub(super) struct Observation(tauri::async_runtime::JoinHandle<()>, Arc<AtomicBool>);
 impl Drop for Observation {
     fn drop(&mut self) {
         self.0.abort()
     }
+}
+
+pub(super) fn retry_when_visible(wall: u8) {
+    WALLS.with(|walls| {
+        if let Ok(walls) = walls.try_borrow() {
+            if let Some(observer) = walls.get(&wall).and_then(|state| state.observer.as_ref()) {
+                observer.1.store(true, Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 pub(super) fn observe(bridge: Bridge, wall: u8, session: String) -> Option<Observation> {
@@ -77,15 +95,17 @@ pub(super) fn observe(bridge: Bridge, wall: u8, session: String) -> Option<Obser
         crate::wall_window::label(wall)
     };
     let hwnd = bridge.app().get_window(&label)?.hwnd().ok()?.0 as usize;
-    let generation = std::sync::Arc::new(());
+    let generation = Arc::new(AtomicBool::new(false));
     let current = generation.clone();
     Some(Observation(
         tauri::async_runtime::spawn(async move {
             let mut last = None;
             loop {
-                let hidden = covered(hwnd as HWND);
-                if last != Some(hidden) {
-                    last = Some(hidden);
+                let hidden = hidden(hwnd as HWND);
+                let covered = hidden || covered(hwnd as HWND);
+                let retry = !covered && current.swap(false, Ordering::Relaxed);
+                if last != Some((hidden, covered)) || retry {
+                    last = Some((hidden, covered));
                     let handle = bridge.clone();
                     let key = session.clone();
                     let event = current.clone();
@@ -95,15 +115,15 @@ pub(super) fn observe(bridge: Bridge, wall: u8, session: String) -> Option<Obser
                         WALLS.with_borrow_mut(|walls| {
                             if let Some(state) = walls
                                 .get_mut(&wall)
-                                .filter(|s| s.session == key && s.observer.as_ref().is_some_and(|o|std::sync::Arc::ptr_eq(&o.1,&event)))
+                                .filter(|s| s.session == key && s.observer.as_ref().is_some_and(|o|Arc::ptr_eq(&o.1,&event)))
                             {
-                                state.covered = hidden;
-                                if hidden {
-                                    for slot in state.slots.values_mut() {
+                                state.covered = covered;
+                                for slot in state.slots.values_mut() {
+                                    if hidden || (covered && slot.view.as_ref().is_some_and(|player| !player.autoplay())) {
                                         slot.view = None;
                                     }
                                 }
-                                emit(&handle, wall, json!({"session":key,"covered":hidden,"tokens":state.slots.keys().collect::<Vec<_>>()}));
+                                emit(&handle, wall, json!({"session":key,"covered":covered,"tokens":state.slots.keys().collect::<Vec<_>>()}));
                             }
                         });
                     })

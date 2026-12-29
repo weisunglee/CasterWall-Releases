@@ -190,7 +190,7 @@ impl Wall {
                 )
             },
         );
-        let detail = json!({"session":self.session,"token":token,"owner":p.id,"title":title,"browse":cfg!(target_os="macos"),"slot":source.slot,"width":rights.width,"height":rights.height,"restore":restore,"locked":source.locked});
+        let detail = json!({"session":self.session,"token":token,"owner":p.id,"title":title,"browse":cfg!(target_os="macos"),"autoplay":rights.adapter.autoplay.is_some(),"slot":source.slot,"width":rights.width,"height":rights.height,"restore":restore,"locked":source.locked});
         self.slots.insert(
             token,
             Slot {
@@ -379,11 +379,13 @@ fn dispatch(bridge: &Bridge, wall: u8, msg: Message) {
         let Some((mut pending, rights)) = WALLS.with_borrow_mut(|walls| {
             let state = walls.get_mut(&wall)?;
             #[cfg(windows)]
-            if state.covered {
-                return None;
-            }
+            let covered = state.covered;
             let entry = state.bound(&session, &token, slot)?;
             let (_, rights) = active().find(|(p, _)| p.id == entry.owner)?;
+            #[cfg(windows)]
+            if covered && rights.adapter.autoplay.is_none() {
+                return None;
+            }
             Some((
                 Slot {
                     owner: entry.owner.clone(),
@@ -405,7 +407,7 @@ fn dispatch(bridge: &Bridge, wall: u8, msg: Message) {
                 return;
             };
             #[cfg(windows)]
-            if state.covered {
+            if state.covered && rights.adapter.autoplay.is_none() {
                 return;
             }
             if let Some(entry) = state
@@ -558,12 +560,14 @@ pub fn clear(bridge: &Bridge, id: &str) {
     ));
 }
 
-pub fn suspend(wall: u8) {
+pub fn suspend(wall: u8, covered: bool, hidden: bool) {
     WALLS.with(|walls| {
         if let Ok(mut walls) = walls.try_borrow_mut() {
             if let Some(state) = walls.get_mut(&wall) {
                 for slot in state.slots.values_mut() {
-                    if !slot.view.as_ref().is_some_and(view::Player::fullscreen) {
+                    if slot.view.as_ref().is_some_and(|player| {
+                        !player.fullscreen() && if player.autoplay() { hidden } else { covered }
+                    }) {
                         slot.view = None;
                     }
                 }
