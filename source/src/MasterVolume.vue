@@ -12,7 +12,7 @@ const emit = defineEmits<{ toggle:[]; volume:[value:number] }>()
 const button = ref<HTMLButtonElement>()
 const control = ref<HTMLElement>()
 const open = ref(false)
-const position = ref({left:'',top:''})
+const position = ref<Record<string,string>>({})
 const level = computed(() => props.muted ? 0 : masterVolume.value)
 const action = computed(() => props.muted ? t('Unmute all') : t('Mute all'))
 let dragging = false
@@ -25,7 +25,14 @@ watch(zoomed, () => {
 function place() {
   if (!button.value || !open.value) return
   const box = button.value.getBoundingClientRect()
-  position.value = {left:Math.max(6, Math.min(box.x + box.width / 2 - 104, innerWidth - 214)) + 'px', top:box.bottom + 'px'}
+  const before = box.left >= innerWidth - box.right
+  position.value = {
+    '--panel-left':Math.max(6, Math.min(box.x + box.width / 2 - 104, innerWidth - 214)) + 'px',
+    '--panel-top':box.bottom + 'px',
+    '--inline-width':Math.min(208, (before ? box.left : innerWidth - box.right) - 6) + 'px',
+    '--inline-left':(before ? Math.max(6,box.left - 208) : box.right) + 'px',
+    '--inline-top':box.top + 'px',
+  }
 }
 function show() {
   if (props.disabled) return
@@ -91,11 +98,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .master-volume { flex:none; }
-.master-panel { position:fixed; z-index:100; width:min(208px, 100vw - 12px); padding-top:6px; }
+.master-panel { position:fixed; left:var(--panel-left); top:var(--panel-top); z-index:100; width:min(208px, 100vw - 12px); padding-top:6px; }
 label {
   display:flex; align-items:center; gap:10px; padding:10px 12px;
   background:var(--sidebar); border:1px solid var(--border); border-radius:8px;
   box-shadow:0 5px 18px var(--overlay);
+}
+:global(.workspace:has(.frame-surface) .master-panel) {
+  left:var(--inline-left);
+  top:var(--inline-top);
+  width:var(--inline-width);
+  padding-top:0;
+}
+:global(.workspace:has(.frame-surface) .master-panel label) {
+  height:28px;
+  padding-block:0;
+  box-shadow:none;
 }
 input {
   appearance:none; min-width:0; flex:1; margin:0; padding:0; height:20px; border:0; cursor:pointer;

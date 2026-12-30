@@ -1037,7 +1037,7 @@ main:has(.frame-surface) .app-notice { padding-block: 4px; }
   max-height: clamp(26px, calc(50vh - 332px), 50px);
   overflow: auto;
 }
-main:has(.app-notice-stack .app-notice) .workspace:has(.frame-surface) .wall-toast {
+main:has(.app-notice-stack .app-notice) .workspace:has(.frame-surface) .wall-toast:not([data-frame-notice]) {
   left: 4px;
   transform: none;
   max-width: 43%;
@@ -1070,4 +1070,15 @@ main:has(.app-notice-stack .app-notice) .workspace:has(.frame-surface) .wall-toa
 @media (max-height: 750px) {
   main:has(.frame-surface) .app-notice { padding-block: 0; line-height: 18px; }
   main:has(.frame-surface) .app-notice button { min-height: 18px; height: 18px; padding-block: 0; line-height: 18px; }
+}
+
+main:has(.frame-surface) :is(.app-notice-stack:has(.app-notice), .workspace .wall-toast)[data-frame-notice] {
+  position: fixed;
+  inset: auto auto var(--frame-notice-bottom) 8px;
+  width: var(--frame-notice-width);
+  max-width: none;
+  max-height: none;
+  transform: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }

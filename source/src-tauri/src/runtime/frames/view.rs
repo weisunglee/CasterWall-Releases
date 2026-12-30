@@ -1,7 +1,7 @@
 use super::{Bridge, Permission, Slot};
 use serde::Deserialize;
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     rc::{Rc, Weak},
 };
 use tauri::Manager;
@@ -19,35 +19,11 @@ pub(super) struct Player {
     view: Rc<wry::WebView>,
     muted: Rc<Cell<bool>>,
     page: String,
-    playback: Option<Rc<Cell<bool>>>,
     start: Option<Rc<dyn Fn(bool)>>,
     #[cfg(target_os = "macos")]
     navigation: objc2::rc::Retained<super::mac::FrameNavigation>,
     #[cfg(target_os = "macos")]
     presentation: Rc<Presentation>,
-}
-
-thread_local! {
-    static PLAYBACK: RefCell<Vec<Weak<Cell<bool>>>> = const { RefCell::new(Vec::new()) };
-}
-
-fn reserve_playback(state: &Cell<bool>, stopped: &Cell<bool>) -> bool {
-    if stopped.get() {
-        return false;
-    }
-    PLAYBACK.with_borrow_mut(|players| {
-        players.retain(|player| player.strong_count() > 0);
-        if players
-            .iter()
-            .filter_map(Weak::upgrade)
-            .any(|player| player.get())
-        {
-            stopped.set(true);
-            return false;
-        }
-        state.set(true);
-        true
-    })
 }
 
 pub(super) struct Navigation {
@@ -181,7 +157,6 @@ impl Drop for Player {
         {
             let presentation = self.presentation.clone();
             let navigation = self.navigation.clone();
-            let playback = self.playback.clone();
             super::mac::revoke(&navigation);
             presentation.retired.set(true);
             if self.fullscreen() {
@@ -189,9 +164,6 @@ impl Drop for Player {
             }
             super::mac::retire(&self.view, &self.navigation, move || {
                 let _keep_policy = &navigation;
-                if let Some(state) = &playback {
-                    state.set(false);
-                }
                 if presentation.watching.get() {
                     presentation.finish();
                 }
@@ -307,6 +279,14 @@ pub(in crate::runtime) fn document(
 thread_local! {
     static AUTOPLAY_ENVIRONMENT:std::cell::OnceCell<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>=const{std::cell::OnceCell::new()};
     static ENVIRONMENT:std::cell::OnceCell<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment>=const{std::cell::OnceCell::new()};
+}
+
+fn can_start(ready: bool, state: &Cell<bool>, stopped: &Cell<bool>) -> bool {
+    ready && !state.get() && !stopped.get()
+}
+
+fn stops_autoplay(message: &str) -> bool {
+    matches!(message, "stopped" | "blocked" | "ended")
 }
 
 fn playback_position(message: &str) -> Option<u32> {
@@ -439,7 +419,7 @@ fn create(
                 state.set(false);
                 ready.set(true);
             }
-            if !ready.get() || state.get() || stopped.get() {
+            if !can_start(ready.get(), &state, &stopped) {
                 return;
             }
             if hidden(&window) || covered(&window) {
@@ -449,9 +429,7 @@ fn create(
             }
             ready.set(false);
             if let Some(view) = handle.get().and_then(Weak::upgrade) {
-                if reserve_playback(&state, &stopped) && !play(&view, &play_script) {
-                    state.set(false);
-                }
+                state.set(play(&view, &play_script));
             }
         }) as Rc<dyn Fn(bool)>
     });
@@ -476,7 +454,7 @@ fn create(
                     state.set(true);
                 }
                 "hidden" => state.set(false),
-                "stopped" | "blocked" | "ended" => {
+                message if stops_autoplay(message) => {
                     stopped.set(true);
                     state.set(false);
                     if request.body() == "ended" {
@@ -540,12 +518,8 @@ fn create(
     )?;
     let view = Rc::new(view);
     handle.set(Rc::downgrade(&view)).ok()?;
-    if let Some(state) = &playback {
-        PLAYBACK.with_borrow_mut(|players| players.push(Rc::downgrade(state)));
-    }
     let player = Player {
         view,
-        playback,
         start,
         #[cfg(target_os = "macos")]
         navigation: delegate,

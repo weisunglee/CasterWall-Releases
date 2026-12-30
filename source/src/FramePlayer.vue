@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { availableArea, observeOverlays } from './frameBounds'
+import { frameArea, observeOverlays, placeFrameNotices } from './frameBounds'
 import { zoomed } from './playback'
 import { t } from './i18n'
 import type { Frame } from './pluginFrames'
@@ -29,8 +29,9 @@ function update(event?:Event|unknown[]) {
   const x = Math.ceil(rect.left), y = Math.ceil(rect.top)
   const width = Math.floor(rect.right) - x, height = Math.floor(rect.bottom) - y
   small.value = width < props.frame.width || height < props.frame.height
+  placeFrameNotices(event)
   if (small.value || x < 0 || y < 0 || x + width > innerWidth || y + height > innerHeight) return send(null)
-  send(availableArea(rect,props.frame.width,props.frame.height))
+  send(frameArea(rect,props.frame.width,props.frame.height,event))
 }
 watch(() => [props.slot, props.muted, props.frame.covered, zoomed.value],update,{flush:'post'})
 onMounted(() => {
@@ -49,7 +50,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div ref="surface" class="frame-surface">
+  <div ref="surface" class="frame-surface" :data-frame-width="frame.width" :data-frame-height="frame.height">
     <div v-if="small" class="empty size-warning"><div>
       <span>{{ t('Not enough space') }}</span>
       <slot/>

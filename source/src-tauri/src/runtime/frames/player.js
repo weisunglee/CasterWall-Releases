@@ -50,10 +50,7 @@
       report?.('ready')
     } else if (phase === 'requested') {
       phase = 'starting'
-      startTimer = setTimeout(() => {
-        try { player.pauseVideo() } catch { return fail() }
-        releasePlayback('blocked')
-      }, 5000)
+      startTimer = setTimeout(() => releasePlayback('blocked'), 15000)
       try { player.playVideo() } catch { releasePlayback('blocked') }
     }
   }
@@ -339,14 +336,17 @@
         ...(adapter.state ? {[adapter.state](event) {
           if (failed || !ready || event.target !== player) return
           if (adapter.autoplay) {
-            if (event.data === 1 || (event.data === 3 && phase !== 'starting')) {
+            if (event.data === 3 && phase === 'starting') {
+              clearTimeout(startTimer)
+            } else if (event.data === 1 || event.data === 3) {
               clearTimeout(startTimer)
               phase = 'playing'
               report?.('playing')
               if (event.data === 1 && positionTimer === undefined) samplePosition()
             } else if (event.data === 0) {
               releasePlayback('ended')
-            } else if ([-1, 2].includes(event.data) && phase === 'playing') {
+            } else if ((event.data === 2 && phase === 'starting') ||
+                       ([-1, 2].includes(event.data) && phase === 'playing')) {
               releasePlayback(event.data === 2 && document.hidden ? 'hidden' : 'stopped')
             }
           }
