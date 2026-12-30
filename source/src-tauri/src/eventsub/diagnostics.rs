@@ -45,6 +45,26 @@ impl ChatDiagnostics {
         }
     }
 
+    pub(super) fn event(
+        &self,
+        level: Level,
+        code: &'static str,
+        number: Option<(&'static str, u64)>,
+    ) {
+        self.log.event(level, "eventsub", code, number);
+    }
+
+    pub(super) fn refused(&self, topic: &'static str, status: u16, reason: &'static str) {
+        self.log.fields(
+            Level::Warn,
+            "eventsub",
+            "create_refused",
+            json!({
+                "topic": topic, "http_status": status, "reason": reason
+            }),
+        );
+    }
+
     pub(crate) fn retry_connection(&self) {
         self.retry.notify_one();
     }
@@ -120,13 +140,12 @@ impl ChatDiagnostics {
         data.session = status;
         data.session_at_ms = Utc::now().timestamp_millis();
         drop(data);
-        self.log.event(
+        self.event(
             if matches!(status, "keepalive_timeout" | "handshake_failed") {
                 Level::Warn
             } else {
                 Level::Info
             },
-            "eventsub",
             status,
             None,
         );
@@ -175,9 +194,8 @@ impl ChatDiagnostics {
             "added" | "deleted" => Level::Info,
             _ => Level::Debug,
         };
-        self.log.event(
+        self.event(
             level,
-            "eventsub",
             code,
             status.map(|status| ("http_status", u64::from(status))),
         );
@@ -226,9 +244,8 @@ impl ChatDiagnostics {
         }));
         data.last_http_status = Some(429);
         drop(data);
-        self.log.event(
+        self.event(
             Level::Warn,
-            "eventsub",
             code,
             server
                 .map(|value| ("retry_after_seconds", value.as_secs()))

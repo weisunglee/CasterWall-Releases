@@ -25,7 +25,7 @@ mod composer_badges;
 
 const RECONNECT_STABLE: Duration = Duration::from_secs(10);
 const ENDPOINT: &str = "wss://eventsub.wss.twitch.tv/ws";
-const NOTICES: [&str; 1] = ["channel.chat.notification"];
+const NOTICE_TOPIC: &str = "channel.chat.notification";
 const TOPICS: [&str; 4] = [
     "channel.chat.message",
     "channel.chat.clear",
@@ -35,10 +35,12 @@ const TOPICS: [&str; 4] = [
 pub const ROOMS: usize = 64;
 const RAID: usize = TOPICS.len();
 const WHISPER: usize = RAID + 1;
+const NOTICE: usize = WHISPER + 1;
 const WHISPER_TOPIC: &str = "user.whisper.message";
 const RAID_TOPIC: &str = "channel.raid";
 const LIMIT: usize = 300;
-const _: () = assert!(ROOMS * TOPICS.len() <= LIMIT);
+const COST_LIMIT: usize = 10;
+const NOTICE_LIMIT: usize = LIMIT - ROOMS * TOPICS.len() - 1 - COST_LIMIT;
 type RaidSink = Arc<dyn Fn(Value) + Send + Sync>;
 
 #[derive(Default)]
@@ -67,7 +69,7 @@ type Key = (usize, String);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 struct Plan {
-    notifications: bool,
+    notice_order: Vec<String>,
     whispers: Option<crate::whispers::Inbox>,
     whisper_retry: u64,
     raids: Raids,
@@ -76,32 +78,32 @@ struct Plan {
 }
 
 impl Plan {
-    fn topics(&self) -> &'static [&'static str] {
-        if self.notifications {
-            &NOTICES
-        } else {
-            &TOPICS
-        }
-    }
     fn topic(&self, index: usize) -> &'static str {
         if index == WHISPER {
             WHISPER_TOPIC
         } else if index == RAID {
             RAID_TOPIC
+        } else if index == NOTICE {
+            NOTICE_TOPIC
         } else {
-            self.topics()[index]
+            TOPICS[index]
         }
     }
     fn raid_limit(&self) -> usize {
-        LIMIT.saturating_sub(
-            self.rooms.len() * self.topics().len() + usize::from(self.whispers.is_some()),
-        )
+        LIMIT.saturating_sub(self.rooms.len() * TOPICS.len() + usize::from(self.whispers.is_some()))
+    }
+    fn notice_rooms(&self) -> impl Iterator<Item = &String> {
+        let raids = self.raids.channels.len().min(self.raid_limit());
+        let slots = self.raid_limit().saturating_sub(raids);
+        self.notice_order.iter().take(NOTICE_LIMIT.min(slots))
     }
     fn contains(&self, key: &Key) -> bool {
         if key.0 == WHISPER {
             self.whispers.is_some() && key.1 == self.auth.user_id()
         } else if key.0 == RAID {
             self.raids.channels.contains_key(&key.1)
+        } else if key.0 == NOTICE {
+            self.notice_rooms().any(|id| id == &key.1)
         } else {
             self.rooms.contains_key(&key.1)
         }
@@ -120,9 +122,6 @@ impl Plan {
         self.rooms.is_empty() && self.raids.channels.is_empty() && self.whispers.is_none()
     }
     fn phase(&self, id: &str, phase: &'static str) {
-        if self.notifications {
-            return;
-        }
         if let Some(rooms) = self.rooms.get(id) {
             for sink in rooms.values() {
                 let mut room = sink.lock().unwrap();
@@ -298,8 +297,7 @@ pub struct Pool {
     joins: Arc<Mutex<Instant>>,
     desired: watch::Sender<Plan>,
     workers: Vec<Arc<WorkerControl>>,
-    sweep: Arc<Sweep>,
-    notices: Option<watch::Sender<Plan>>,
+
     badges: AbortHandle,
 }
 impl Drop for Pool {
@@ -340,37 +338,9 @@ impl Pool {
         initial_backoff: Duration,
         diagnostics: Arc<ChatDiagnostics>,
     ) -> Self {
-        let mut pool = Self::start_recording(
-            api.clone(),
-            session,
-            url.clone(),
-            cadence,
-            initial_backoff,
-            diagnostics.clone(),
-        );
-        let (desired, rx) = watch::channel(Plan {
-            notifications: true,
-            whispers: None,
-            whisper_retry: 0,
-            raids: Default::default(),
-            auth: Arc::new(session.socket_session()),
-            rooms: Default::default(),
-        });
-        pool.workers.push(start_worker(
-            api,
-            rx,
-            url,
-            cadence,
-            initial_backoff,
-            pool.joins.clone(),
-            pool.sweep.clone(),
-            Arc::new(ChatDiagnostics::new(diagnostics.log.clone())),
-        ));
-        pool.notices = Some(desired);
+        let pool = Self::start_recording(api, session, url, cadence, initial_backoff, diagnostics);
+
         pool
-    }
-    fn plans(&self) -> impl Iterator<Item = &watch::Sender<Plan>> {
-        std::iter::once(&self.desired).chain(self.notices.iter())
     }
 
     fn start_recording(
@@ -382,7 +352,7 @@ impl Pool {
         diagnostics: Arc<ChatDiagnostics>,
     ) -> Self {
         let (desired, rx) = watch::channel(Plan {
-            notifications: false,
+            notice_order: Vec::new(),
             whispers: None,
             whisper_retry: 0,
             raids: Default::default(),
@@ -414,8 +384,7 @@ impl Pool {
             desired,
             joins,
             workers: vec![worker],
-            sweep,
-            notices: None,
+
             badges,
         }
     }
@@ -474,37 +443,38 @@ impl Pool {
         });
     }
     pub fn refresh(&self, session: &Session) {
-        for desired in self.plans() {
-            desired.send_if_modified(|plan| {
-                if plan.auth.user_id() != session.user_id() || plan.auth.same_token(session) {
-                    return false;
-                }
-                plan.auth = Arc::new(session.socket_session());
-                true
-            });
-        }
+        self.desired.send_if_modified(|plan| {
+            if plan.auth.user_id() != session.user_id() || plan.auth.same_token(session) {
+                return false;
+            }
+            plan.auth = Arc::new(session.socket_session());
+            true
+        });
     }
     pub fn join(&self, login: &str, id: &str, sink: Sink) {
-        for desired in self.plans() {
-            desired.send_modify(|plan| {
-                plan.rooms
-                    .entry(id.into())
-                    .or_default()
-                    .insert(login.into(), sink.clone());
-            });
-        }
+        self.desired.send_modify(|plan| {
+
+            #[cfg(not(test))]
+            let notices_enabled = true;
+            if notices_enabled && !plan.rooms.contains_key(id) {
+                plan.notice_order.push(id.into());
+            }
+            plan.rooms
+                .entry(id.into())
+                .or_default()
+                .insert(login.into(), sink);
+        });
     }
     pub fn leave(&self, login: &str, id: &str) {
-        for desired in self.plans() {
-            desired.send_modify(|plan| {
-                if let Some(rooms) = plan.rooms.get_mut(id) {
-                    rooms.remove(login);
-                    if rooms.is_empty() {
-                        plan.rooms.remove(id);
-                    }
+        self.desired.send_modify(|plan| {
+            if let Some(rooms) = plan.rooms.get_mut(id) {
+                rooms.remove(login);
+                if rooms.is_empty() {
+                    plan.rooms.remove(id);
+                    plan.notice_order.retain(|room| room != id);
                 }
-            });
-        }
+            }
+        });
     }
 }
 
@@ -831,9 +801,8 @@ impl Sweep {
 }
 
 fn cleanup_log(diagnostics: &ChatDiagnostics, code: &'static str, count: Option<usize>) {
-    diagnostics.log.event(
+    diagnostics.event(
         crate::app_log::Level::Info,
-        "eventsub",
         code,
         count.map(|count| ("count", count as u64)),
     );
@@ -895,6 +864,50 @@ fn record_change(diagnostics: &ChatDiagnostics, topic: usize, deleting: bool) {
 
 }
 
+async fn refusal_reason(response: &mut reqwest::Response) -> &'static str {
+    let mut body = Vec::new();
+    while let Some(chunk) = match response.chunk().await {
+        Ok(chunk) => chunk,
+        Err(_) => return "unknown",
+    } {
+        if body.len() + chunk.len() > 4096 {
+            return "unknown";
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let Ok(data) = serde_json::from_slice::<Value>(&body) else {
+        return "unknown";
+    };
+    let message = data["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().all(|word| message.contains(word));
+    let limited = ["limit", "maximum", "exceed"]
+        .iter()
+        .any(|word| message.contains(word));
+    if limited && has(&["type", "condition"]) {
+        "type_condition_limit"
+    } else if limited && has(&["cost"]) {
+        "cost_limit"
+    } else if limited
+        && has(&["websocket", "subscription"])
+        && (has(&["per websocket"]) || has(&["300"]))
+    {
+        "socket_subscription_limit"
+    } else if limited && has(&["websocket"]) && (has(&["transport"]) || has(&["connection"])) {
+        "websocket_limit"
+    } else if has(&["rate limit"]) {
+        "rate_limit"
+    } else if has(&["oauth token"]) && (has(&["invalid"]) || has(&["missing"])) {
+        "invalid_token"
+    } else if has(&["missing", "authorization"]) || has(&["missing scope"]) {
+        "missing_authorization"
+    } else {
+        "unknown"
+    }
+}
+
 async fn change(
     api: Api,
     auth: Arc<Session>,
@@ -902,6 +915,7 @@ async fn change(
     topic: &'static str,
     key: Key,
     remove: Option<String>,
+    diagnostics: Arc<ChatDiagnostics>,
 ) -> (Key, Outcome) {
     let call = if let Some(id) = &remove {
         api.chat_request(&auth, Method::DELETE, "eventsub/subscriptions")
@@ -914,13 +928,22 @@ async fn change(
             }))
     };
     let call = call.timeout(Duration::from_secs(8));
-    let response = if key.0 == WHISPER {
+    let mut response = if key.0 == WHISPER {
         let response = call.send().await;
         crate::app_log::outcome("whisper", "subscription", &response);
         response
     } else {
         call.send_helix().await
     };
+    if let Ok(response) = &mut response {
+        if remove.is_none() && !response.status().is_success() {
+            let status = response.status().as_u16();
+            let reason = timeout(Duration::from_millis(250), refusal_reason(response))
+                .await
+                .unwrap_or("unknown");
+            diagnostics.refused(topic, status, reason);
+        }
+    }
     let result = match response {
         Ok(response) if response.status() == StatusCode::TOO_MANY_REQUESTS => {
             match retry_delay(&response) {
@@ -1009,7 +1032,6 @@ enum RaidLimit {
 #[derive(Default)]
 struct Registry {
     cost_full: bool,
-    raid_retry: Option<Instant>,
     throttles: BTreeMap<Key, u32>,
     delete_throttles: BTreeMap<Key, u32>,
     delete_probe: Option<Instant>,
@@ -1052,9 +1074,6 @@ impl Registry {
             self.message_throttled = false;
         }
         self.throttles.retain(|key, _| plan.contains(key));
-        if !self.throttles.keys().any(|key| key.0 == RAID) {
-            self.raid_retry = None;
-        }
         if plan.raids.channels.is_empty() {
             self.report_raid_limit(plan, None);
         }
@@ -1069,9 +1088,6 @@ impl Registry {
         let Some((0, id)) = self.creating.take() else {
             return;
         };
-        if plan.notifications {
-            return;
-        }
         if let Some(rooms) = plan.rooms.get(&id) {
             for sink in rooms.values() {
                 let mut room = sink.lock().unwrap();
@@ -1138,7 +1154,11 @@ impl Registry {
         if key.0 == 0 && !self.active.contains_key(&key) {
             plan.phase(&key.1, if *count >= 3 { "failed" } else { phase });
         }
+        let raid = key.0 == RAID;
         self.retries.insert(key, Instant::now() + delay);
+        if raid {
+            self.capacity(plan);
+        }
     }
     fn throttle_delay(count: &mut u32) -> Duration {
         *count = (*count + 1).min(4);
@@ -1166,9 +1186,6 @@ impl Registry {
         if key.0 == WHISPER && !self.active.contains_key(&key) {
             whisper_receiving(plan, false);
         }
-        if key.0 == RAID && !self.active.contains_key(&key) {
-            self.raid_retry = Some(until);
-        }
         self.retries.insert(key, until);
     }
 
@@ -1194,6 +1211,10 @@ impl Registry {
                 !plan.contains(key) || (key.0 != WHISPER && self.blocked.contains_key(&key.1))
             };
             if remove
+                && (key.0 != NOTICE
+                    || self.blocked.contains_key(&key.1)
+                    || self.active.len() >= LIMIT
+                    || !plan.rooms.contains_key(&key.1))
                 && eligible(key)
                 && self.delete_probe.is_none_or(|at| at <= Instant::now())
                 && removal
@@ -1211,7 +1232,8 @@ impl Registry {
         }
         if self.retries.is_empty()
             && self.active.len()
-                == plan.rooms.len() * plan.topics().len()
+                == plan.rooms.len() * TOPICS.len()
+                    + plan.notice_rooms().count()
                     + plan.raids.channels.len()
                     + usize::from(plan.whispers.is_some())
         {
@@ -1223,13 +1245,27 @@ impl Registry {
                 return Some((key, None));
             }
         }
-        let topics = &[0, RAID, 1, 2, 3][..plan.topics().len() + 1];
+        let notice = || {
+            plan.notice_rooms()
+                .filter(|id| {
+                    !self.blocked.contains_key(*id) && self.active.contains_key(&(0, (*id).clone()))
+                })
+                .map(|id| (NOTICE, id.clone()))
+                .find(|key| !self.active.contains_key(key) && eligible(key))
+                .map(|key| (key, None))
+        };
+        let topics = &[0, RAID, 1, 2, 3];
         let start = self
             .last_broad_rejection
             .and_then(|last| topics.iter().position(|&topic| topic == last))
             .map_or(0, |last| last + 1);
         for &topic in topics[start..].iter().chain(&topics[..start]) {
             if topic == RAID {
+                if self.last_broad_rejection == Some(RAID) {
+                    if let Some(notice) = notice() {
+                        return Some(notice);
+                    }
+                }
                 if !self.cost_full && tracked < plan.raid_limit() {
                     let key = plan
                         .raids
@@ -1258,7 +1294,7 @@ impl Registry {
                 return Some((key, None));
             }
         }
-        None
+        notice()
     }
     fn sync(&mut self, plan: &Plan) {
         if self.revoked {
@@ -1278,8 +1314,10 @@ impl Registry {
             }) {
                 self.owners
                     .insert(id.clone(), Arc::downgrade(rooms.values().next().unwrap()));
-                self.failures.retain(|key, _| key.0 >= RAID || key.1 != *id);
-                self.retries.retain(|key, _| key.0 >= RAID || key.1 != *id);
+                self.failures
+                    .retain(|key, _| matches!(key.0, RAID | WHISPER) || key.1 != *id);
+                self.retries
+                    .retain(|key, _| matches!(key.0, RAID | WHISPER) || key.1 != *id);
                 self.blocked.remove(id);
             }
         }
@@ -1299,9 +1337,6 @@ impl Registry {
         self.failures.remove(&key);
         self.retries.remove(&key);
         self.throttles.remove(&key);
-        if key.0 == RAID && !self.throttles.keys().any(|key| key.0 == RAID) {
-            self.raid_retry = None;
-        }
         if key.0 == 0 && plan.contains(&key) && !self.blocked.contains_key(&key.1) {
             plan.phase(&key.1, "ready");
         }
@@ -1314,7 +1349,7 @@ impl Registry {
         }
     }
     fn update_waiting(&self, plan: &Plan, limited: bool) {
-        if plan.notifications || self.revoked {
+        if self.revoked {
             return;
         }
         for (id, rooms) in &plan.rooms {
@@ -1340,13 +1375,19 @@ impl Registry {
     }
     fn stale_subscription(&self, plan: &Plan) -> bool {
         self.active.keys().any(|key| {
-            self.exhausted(key)
+            key.0 != NOTICE
+                && self.exhausted(key)
                 && (!plan.contains(key)
                     || (key.0 != RAID && key.0 != WHISPER && self.blocked.contains_key(&key.1)))
         })
     }
     fn capacity(&mut self, plan: &Plan) {
-        if self.active.len() >= LIMIT {
+        if self.active.len() >= LIMIT
+            && !self
+                .active
+                .keys()
+                .any(|key| key.0 == NOTICE && !plan.contains(key))
+        {
             for id in plan.rooms.keys() {
                 let key = (0, id.clone());
                 if !self.active.contains_key(&key) && !self.exhausted(&key) {
@@ -1364,7 +1405,12 @@ impl Registry {
             None
         } else if requested > plan.raid_limit() || self.cost_full {
             Some(RaidLimit::Capacity)
-        } else if self.raid_retry.is_some() {
+        } else if self.throttles.keys().any(|key| {
+            key.0 == RAID
+                && plan.contains(key)
+                && !self.active.contains_key(key)
+                && !self.exhausted(key)
+        }) {
             Some(RaidLimit::Retry)
         } else {
             None
@@ -1391,7 +1437,11 @@ impl Registry {
         } else if sub["type"] == RAID_TOPIC {
             (RAID, sub["condition"]["from_broadcaster_user_id"].as_str())
         } else {
-            let Some(topic) = plan.topics().iter().position(|name| sub["type"] == *name) else {
+            let topic = if sub["type"] == NOTICE_TOPIC {
+                NOTICE
+            } else if let Some(topic) = TOPICS.iter().position(|name| sub["type"] == *name) {
+                topic
+            } else {
                 return;
             };
             if sub["condition"]["user_id"] != plan.auth.user_id() {
@@ -1419,6 +1469,10 @@ impl Registry {
         }
         if value["metadata"]["message_type"] == "revocation" {
             self.active.remove(&key);
+            if topic == NOTICE {
+                self.failures.insert(key, 3);
+                return;
+            }
             if sub["status"] == "authorization_revoked" {
                 whisper_receiving(plan, false);
                 self.revoked = true;
@@ -1489,9 +1543,6 @@ impl Registry {
         let mut delivered = Vec::new();
         for sink in rooms.values() {
             let mut room = sink.lock().unwrap();
-            if plan.notifications && room.phase == "permission" {
-                continue;
-            }
             if room.receive_event(
                 id,
                 plan.auth.user_id(),
@@ -1815,9 +1866,10 @@ async fn run(
                         registry.creating=remove.is_none().then(||key.clone());
                         record_change(&diagnostics, key.0, remove.is_some());
                         request_auth = auth.clone();
-                        request_owner = registry.owners.get(&key.1).filter(|_| key.0 < RAID).cloned();
+                        request_owner = registry.owners.get(&key.1).filter(|_| key.0 < RAID || key.0 == NOTICE).cloned();
                         let (api, auth, session, desired) = (api.clone(), auth.clone(), conn.session.clone(), desired.clone());
                         let owner = request_owner.clone();
+                        let request_diagnostics = diagnostics.clone();
                         pending.push(async move {
                             let topic = {
                                 let plan = desired.borrow();
@@ -1831,7 +1883,7 @@ async fn run(
                                 }
                                 plan.topic(key.0)
                             };
-                            change(api, auth, session, topic, key, remove).await
+                            change(api, auth, session, topic, key, remove, request_diagnostics).await
                         });
                         next=Instant::now()+spacing;
                     }
@@ -1851,13 +1903,25 @@ async fn run(
                     {
                         registry.message_throttled = false;
                     }
+                    if key.0 == NOTICE && !matches!(outcome, Outcome::Added(..) | Outcome::Deleted | Outcome::Superseded) {
+                        match outcome {
+                            Outcome::Denied(_) if creating => { registry.failures.insert(key, 3); }
+                            Outcome::Wait(delay, _) if !creating => { registry.throttle_delete(key, Instant::now() + delay); }
+                            Outcome::Throttled if !creating => { registry.throttle_delete(key, Instant::now()); }
+                            Outcome::Wait(delay, _) => { registry.throttle(&plan, key, Instant::now() + delay); }
+                            Outcome::Throttled => { registry.throttle(&plan, key, Instant::now()); }
+                            _ if creating => registry.fail(&plan, key, "retrying"),
+                            _ => { registry.throttle(&plan, key, Instant::now()); }
+                        }
+                        continue;
+                    }
                     match outcome {
                         Outcome::Superseded=>{}
                         Outcome::Added(id,cost)=>{
                             diagnostics.cost(cost);
                             diagnostics.operation("added", Some(202));
-                            if let Some((total,max)) = cost {
-                                registry.cost_full = total >= max.min(10);
+                            if let Some((total,max)) = cost.filter(|_| key.0 != NOTICE) {
+                                registry.cost_full = total >= max.min(COST_LIMIT as u64);
                             }
                             if registry.revoked {
                                 registry.active.insert(key, id);
@@ -1865,10 +1929,11 @@ async fn run(
                             }
                             let message_accepted = key.0 == 0;
                             registry.acknowledge(&plan,key.clone(),id);
-                            if message_accepted || registry.throttles.is_empty() {
+                            let core_throttled = registry.throttles.keys().any(|key| key.0 != NOTICE);
+                            if message_accepted || (key.0 != NOTICE && !core_throttled) {
                                 registry.last_broad_rejection = None;
                             }
-                            if registry.throttles.is_empty() {
+                            if key.0 != NOTICE && !core_throttled {
                                 throttle_streak = 0;
                             }
                             if registry.active.keys().any(|key| plan.contains(key)) {
@@ -1885,6 +1950,7 @@ async fn run(
                             registry.failures.remove(&key);
                             registry.active.remove(&key);
                             registry.delete_throttles.remove(&key);
+                            registry.throttles.remove(&key);
                             if registry.delete_throttles.is_empty() {
                                 registry.delete_streak = 0;
                             }
@@ -1900,7 +1966,12 @@ async fn run(
                             );
                             if registry.active.contains_key(&key){break;}
                             if key.0 == WHISPER {registry.fail(&plan,key,"permission");continue;}
-                            if key.0 != 0 {registry.failures.insert(key,3);continue;}
+                            if key.0 != 0 {
+                                let raid = key.0 == RAID;
+                                registry.failures.insert(key,3);
+                                if raid { registry.capacity(&plan); }
+                                continue;
+                            }
                             let phase = if code == 401 { "retrying" } else { "permission" };
                             if code == 401 {
                                 registry.fail(&plan, key, phase);
@@ -1929,10 +2000,10 @@ async fn run(
                             };
                             let until = now + duration;
                             let broad = registry.active.is_empty()
-                                || registry.throttles.keys().any(|other| *other != key);
+                                || registry.throttles.keys().any(|other| other.0 != NOTICE && *other != key);
                             let shared = match scope {
                                 Some(WaitScope::Shared | WaitScope::Fallback) => true,
-                                Some(WaitScope::Topic) => creating && broad && !plan.notifications,
+                                Some(WaitScope::Topic) => creating && broad,
                                 None => false,
                             };
                             if shared {
