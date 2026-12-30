@@ -415,9 +415,9 @@ fn create(
         let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_profile_name(format!("player-{}", entry.owner))
             .with_additional_browser_args(if autoplay {
-                "--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion"
+                "--autoplay-policy=no-user-gesture-required --disable-features=CalculateNativeWinOcclusion,AudioServiceOutOfProcess"
             } else {
-                ""
+                "--disable-features=AudioServiceOutOfProcess"
             });
         match environment.with(|cell| cell.get().cloned()) {
             Some(env) => builder.with_environment(env),
