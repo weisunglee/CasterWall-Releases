@@ -57,7 +57,7 @@ type ChatRequest =
   | { action: 'inbox'; actor: string; read?: string; delete?: string; retry?: boolean; reset?: boolean }
   | { action: 'conversation'; login:string; user:string; nonce:string; before?:[number,number] }
   | { action: 'preferences'; value: Preferences | null; shortcutRequest?:number }
-  | { action: 'open' | 'retryhandshake' | 'close' | 'mounted' | 'return' | 'discard'; login: string }
+  | { action: 'open' | 'refreshemotes' | 'retryhandshake' | 'close' | 'mounted' | 'return' | 'discard'; login: string }
   | { action: 'clips'; login: string; ids: string[] }
   | { action: 'link'; login: string; url: string; play_clip?: boolean; play_frame?: boolean; preview?: import('./chatLinks').ClipPreview }
   | { action: 'twitch'; login: string; page: 'channel' | 'drops' | 'chat' | 'browser' }
@@ -198,6 +198,7 @@ const emotePanel = ref<HTMLElement>()
 const panelId = useId()
 const searchInput = ref<HTMLInputElement>()
 const search = ref('')
+let categoryChosen = false
 async function togglePicker() {
   showEmotes.value = !showEmotes.value
   if (showEmotes.value) {
@@ -205,6 +206,8 @@ async function togglePicker() {
     loadRecent()
     pickerRecent.value = recent.value
     search.value = ''
+    categoryChosen = false
+    window.casterLiveChat?.({ action: 'refreshemotes', login: props.login })
     await nextTick()
     searchInput.value?.focus()
   }
@@ -721,12 +724,35 @@ const pickerGroups = computed(() => {
   }).filter(([key, group]) => (!query && key !== 'recent') || group.symbols.length || group.emotes.length)
 })
 const emoteList = ref<HTMLElement>()
-watch([search, () => showEmotes.value ? pickerGroups.value[0]?.[0] : undefined], () => {
+watch([search, showEmotes], () => {
   if (!showEmotes.value) return
   category.value = pickerGroups.value[0]?.[0] ?? ''
   if (emoteList.value) emoteList.value.scrollTop = 0
 })
+watch(pickerGroups, groups => {
+  if (showEmotes.value && !groups.some(([key]) => key === category.value)) {
+    category.value = groups[0]?.[0] ?? ''
+  }
+})
+watch(() => showEmotes.value ? JSON.stringify(room.value?.emotes ?? []) : undefined, async (_, previous) => {
+  const list = emoteList.value
+  if (previous === undefined || !showEmotes.value || !list) return
+  if (list.scrollTop === 0) {
+    if (!categoryChosen && previous === '[]' && room.value?.emotes?.length) {
+      category.value = pickerGroups.value[0]?.[0] ?? ''
+    }
+    return
+  }
+  const top = list.getBoundingClientRect().top
+  const anchor = Array.from(list.querySelectorAll<HTMLButtonElement>('.emote-grid button'))
+    .find(button => button.getBoundingClientRect().bottom > top)
+  if (!anchor) return
+  const offset = anchor.getBoundingClientRect().top - top
+  await nextTick()
+  if (anchor.isConnected) list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - offset
+})
 function locateGroup(key: string) {
+  categoryChosen = true
   category.value = key
   emoteList.value?.querySelectorAll('section').forEach(section => {
     if (section.dataset.group === key) section.scrollIntoView({ block: 'start', inline: 'nearest' })

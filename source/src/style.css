@@ -386,7 +386,7 @@ main { height: 100dvh; }
 .emote-provider-logo:not([hidden]) { display: block; }
 .emote-provider-logo:not([hidden]) + span { display: none; }
 .emote-options p { padding-inline: 4px; }
-.emote-options { display: block; overscroll-behavior: contain; }
+.emote-options { display: block; overscroll-behavior: contain; overflow-anchor: none; }
 .emote-options h3 { margin: 0; padding: 4px; font-size: 12px; }
 .emote-options h3 img { vertical-align: middle; margin-inline-end: 4px; border-radius: 50%; }
 .emote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; padding: 3px 2px; }

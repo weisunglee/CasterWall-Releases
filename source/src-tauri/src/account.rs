@@ -1720,6 +1720,7 @@ impl Bridge {
         use crate::live_chat::Request::*;
         let target = match &request.live_chat {
             Open { login }
+            | RefreshEmotes { login }
             | Chatters { login, .. }
             | RetryHandshake { login }
             | Close { login }
@@ -3982,6 +3983,7 @@ async fn run(
                             .or_else(|| restored_names.remove(&login).map(|p| p.id));
                         chat.open(&api, &mut current, &ui, login, id).await
                     }
+                    Command::Chat(RefreshEmotes { login }) => chat.refresh_emotes(&login),
                     Command::Chat(Close { login }) => {
                         chat.close(&login);
                         ui.chat_diagnostics.remove(&login);

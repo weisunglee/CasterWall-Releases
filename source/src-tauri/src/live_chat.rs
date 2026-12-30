@@ -29,6 +29,7 @@ const COMMUNITY_PROFILE_TTL: Duration = Duration::from_secs(600);
 const ROOM_LINE_LIMIT: usize = 600;
 const DEDUP_LIMIT: usize = 4096;
 const PROFILE_LINE_LIMIT: usize = 100;
+const EMOTE_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const LINE_RETENTION: Duration = Duration::from_secs(3600);
 
 #[derive(Deserialize)]
@@ -74,6 +75,9 @@ pub enum Request {
         before: Option<(i64, i64)>,
     },
     Open {
+        login: String,
+    },
+    RefreshEmotes {
         login: String,
     },
     RetryHandshake {
@@ -196,6 +200,7 @@ impl Request {
     pub fn valid(&self) -> bool {
         match self {
             Self::Open { login }
+            | Self::RefreshEmotes { login }
             | Self::RetryHandshake { login }
             | Self::Twitch { login, .. }
             | Self::Return { login }
@@ -586,6 +591,8 @@ pub struct Room {
     pub anchor: Option<ScrollAnchor>,
     pub phase: &'static str,
     pub emotes: Vec<crate::twitch::ChatEmote>,
+    #[serde(skip)]
+    pub(crate) emote_refresh: Option<EmoteRefresh>,
     pub error: &'static str,
     pub delivery: delivery::Delivery,
     #[serde(skip)]
@@ -617,6 +624,47 @@ pub struct Room {
     pub providers: [HashMap<String, String>; 3],
 }
 
+#[derive(Default)]
+pub(crate) struct EmoteRefresh {
+    requested: Arc<tokio::sync::Notify>,
+    ready_at: Option<Instant>,
+    has_list: bool,
+}
+
+impl EmoteRefresh {
+    fn request(&mut self, now: Instant) {
+        if self.ready_at.is_some_and(|ready_at| now >= ready_at) {
+            self.ready_at = None;
+            self.requested.notify_one();
+        }
+    }
+}
+
+async fn update_emotes(api: &Api, channel: &str, room: &Mutex<Room>, publish: impl FnOnce(&Room)) {
+    let (session, has_emotes) = {
+        let state = room.lock().unwrap();
+        let Some(refresh) = &state.emote_refresh else {
+            return;
+        };
+        (state.delivery.settings_session.clone(), refresh.has_list)
+    };
+    let Some(session) = session else { return };
+    let result = api.chat_emotes(&session, channel, has_emotes).await;
+    let mut state = room.lock().unwrap();
+    if state.actor != session.user_id() {
+        return;
+    }
+    let Some(refresh) = state.emote_refresh.as_mut() else {
+        return;
+    };
+    refresh.ready_at = Some(Instant::now() + EMOTE_REFRESH_INTERVAL);
+    if let Ok(emotes) = result {
+        refresh.has_list = true;
+        state.emotes = emotes;
+        publish(&state);
+    }
+}
+
 type BadgeCache =
     Arc<tokio::sync::Mutex<HashMap<Option<String>, (std::time::Instant, HashMap<String, String>)>>>;
 
@@ -645,7 +693,8 @@ pub struct Chat {
 
 impl Drop for Chat {
     fn drop(&mut self) {
-        for (_, _, task) in self.rooms.values() {
+        for (_, room, task) in self.rooms.values() {
+            room.lock().unwrap().emote_refresh = None;
             task.abort();
         }
     }
@@ -729,9 +778,10 @@ impl Chat {
         self.denied.remove(login);
         self.paused.remove(login);
         if let Some((id, room, task)) = self.rooms.remove(login) {
-            task.abort();
             let archive = {
                 let mut state = room.lock().unwrap();
+                state.emote_refresh = None;
+                task.abort();
                 self.inputs
                     .insert(id.clone(), std::mem::take(&mut state.delivery.inputs));
                 state.community_profiles.close();
@@ -819,6 +869,14 @@ impl Chat {
         }
         if let Some(pool) = &self.pool {
             pool.refresh(session);
+        }
+    }
+
+    pub fn refresh_emotes(&self, login: &str) {
+        if let Some((_, room, _)) = self.rooms.get(login) {
+            if let Some(refresh) = room.lock().unwrap().emote_refresh.as_mut() {
+                refresh.request(Instant::now());
+            }
         }
     }
 
@@ -1039,6 +1097,9 @@ impl Chat {
         let cheer_cache = self.cheermotes.clone();
 
         let catalogs = self.catalogs.clone();
+        let refresh = EmoteRefresh::default();
+        let emotes_requested = refresh.requested.clone();
+        snapshot.lock().unwrap().emote_refresh = Some(refresh);
         let task = tokio::spawn(async move {
             let update_catalog = async {
                 let (catalog, providers) = catalogs.for_channel(&channel).await;
@@ -1047,13 +1108,11 @@ impl Chat {
                 state.providers = providers;
                 ui.chat_state(&label, &state);
             };
-            let emotes_api = api.clone();
-            let emotes_session = session.socket_session();
-            let update_emotes = async {
-                if let Ok(emotes) = emotes_api.chat_emotes(&emotes_session, &channel).await {
-                    let mut state = sink.lock().unwrap();
-                    state.emotes = emotes;
-                    ui.chat_state(&label, &state);
+            let emotes = async {
+                loop {
+                    update_emotes(&api, &channel, &sink, |state| ui.chat_state(&label, state))
+                        .await;
+                    emotes_requested.notified().await;
                 }
             };
             let update_actor = async {
@@ -1103,7 +1162,7 @@ impl Chat {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
                 tokio::join!(
-                    update_emotes,
+                    emotes,
                     update_actor,
                     update_badges,
                     update_catalog,
@@ -1739,5 +1798,7 @@ impl Room {
         true
     }
 }
+
+
 
 

@@ -1106,6 +1106,7 @@ impl Api {
         &self,
         session: &Session,
         broadcaster: &str,
+        require_owner_profiles: bool,
     ) -> Result<Vec<ChatEmote>> {
         #[derive(Deserialize)]
         struct Response {
@@ -1132,7 +1133,12 @@ impl Api {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
             }));
             match page.pagination.cursor {
-                Some(next) if !next.is_empty() && seen.insert(next.clone()) => cursor = next,
+                Some(next) if !next.is_empty() => {
+                    if !seen.insert(next.clone()) {
+                        return Err(Error::Invalid);
+                    }
+                    cursor = next;
+                }
                 _ => break,
             }
         }
@@ -1157,13 +1163,15 @@ impl Api {
                 .query(&query)
                 .send_helix()
                 .await;
-            if let Ok(users) = decode::<Users>(response).await {
-                profiles.extend(
+            match decode::<Users>(response).await {
+                Ok(users) => profiles.extend(
                     users
                         .data
                         .into_iter()
                         .map(|profile| (profile.id.clone(), profile)),
-                );
+                ),
+                Err(error) if require_owner_profiles => return Err(error),
+                Err(_) => {}
             }
         }
         for emote in &mut names {

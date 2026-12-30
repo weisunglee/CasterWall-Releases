@@ -1,1 +1,1 @@
-This source is CasterWall 0.7.18.
+This source is CasterWall 0.7.19.
